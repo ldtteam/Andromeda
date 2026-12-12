@@ -1,10 +1,11 @@
 namespace: netbird
 
-# Pinned to a release tag; bump deliberately (https://github.com/netbirdio/netbird/releases).
+# Pinned to a release; bump deliberately (https://github.com/netbirdio/netbird/releases).
+# Docker Hub tags carry NO "v" prefix (GitHub release tags do): use `0.85.1`, not `v0.85.1`.
 # The client re-registers via the setup key on restart, so upgrades are self-healing.
 image:
   repository: netbirdio/netbird
-  tag: v0.85.0
+  tag: 0.85.1
 
 # Sealed secret holding NB_SETUP_KEY; create with utils/create-secret-template.sh.
 setupKeySecret:
