@@ -1,0 +1,15 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: netbird-setup-key
+  namespace: netbird
+spec:
+  encryptedData:
+    NB_SETUP_KEY: AgBhqmbDxbTNIAoJIEQ/UHWBvMmyw0bn3igXLHJQ3Ohc4FebM03WN/ikb5qJ5QqcSgBHKL8M3TsLZrv2BpyUb2AiDAwzDPaiDQLk7GEfEaof/pSrFTDrWnjqn3C0nTixm6n0fP4w4W0L/WeZrYNrM8AhJZF94EhRHSQedVTzZenu5Z/zM5+pvrZJS2QS38g4ledTNJKZueBImDB0eZ3zqvygA4qphdlUtYsmkGpNmJrE0rPo6tY4bsiRZd4hd1w5zxhvM/UNJLl+zYvPrAjHfSCIjErSbkycJP4iv7ia5XkaudOdRZ2W8hTbi8a8TGX0AL6iGtKG5xXRoDrXzOvIZgy0dOMWDQFwQ6RKdNDUw777KSlisekifazPsZs4zye4h7aZA26acE89oS5eIQFu6wZcMFRzOlqqdcSx/aXK3rrFrgYA11t4kWwfCHluIaTIVd7aVR6REkInguinP8F1wCl7zC1AsPoTW0vV8OSBb0dbNbw8iPaay4zsATBDcPjw7hlQyvam8fMSl8mR3899fvRWOl7Lh/PxiPx9ah9ZYKKIo4vFFjI7e51iV24Efvc9ryVyCvqWmB2esxfmYUyDyC4T60+WrQl9k404hiSdtAmOk4GymNh0SVxn4osRcBqvhJfje1I+/tdcW5uHg8C73C17ZvIWfhtDXrCo1Q6vWjwqGqX/maiN5VIhLG4OAC8dRUsj86ABDN+a4HhYR2UbyT6AaHde8XK5w08rmXHEktL07HagxIY=
+  template:
+    metadata:
+      name: netbird-setup-key
+      namespace: netbird
+      labels:
+        app.kubernetes.io/part-of: netbird

@@ -1,0 +1,36 @@
+# Pilot private service per docs/private-service-exposure.md §4.4 / rollout step 7.
+# Before relying on it, confirm the grafana Service name/port on the cluster:
+#   kubectl get svc -n prometheus prometheus-grafana -o jsonpath='{.spec.ports[*].name}'
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-internal-tls
+  namespace: prometheus
+  labels:
+    app.kubernetes.io/part-of: prometheus
+spec:
+  secretName: grafana-internal-tls
+  dnsNames:
+    - grafana.internal.ldtteam.com
+  issuerRef:
+    name: letsencrypt-dns
+    kind: ClusterIssuer
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: grafana-internal
+  namespace: prometheus
+  labels:
+    app.kubernetes.io/part-of: prometheus
+spec:
+  entryPoints:
+    - internal # private listener only — never the public plane
+  routes:
+    - match: Host(`grafana.internal.ldtteam.com`)
+      kind: Rule
+      services:
+        - name: prometheus-grafana
+          port: http-web # kube-prometheus-stack grafana subchart default service.portName
+  tls:
+    secretName: grafana-internal-tls

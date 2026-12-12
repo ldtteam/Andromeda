@@ -48,6 +48,15 @@ spec:
           service:
             annotations:
               metallb.universe.tf/loadBalancerIPs: 192.168.254.2
+          # Private exposure plane (docs/private-service-exposure.md §4.2):
+          # HTTPS-only entrypoint for *.internal.ldtteam.com services, fronted by
+          # the traefik-internal Service (192.168.253.2). expose.default=false keeps
+          # it out of the chart-managed public Service; no WAN NAT points at it.
+          ports:
+            internal:
+              port: 8445
+              expose:
+                default: false
 
           providers:
             kubernetesCRD:

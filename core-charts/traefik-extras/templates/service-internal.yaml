@@ -1,0 +1,21 @@
+# Private exposure plane (docs/private-service-exposure.md §4.2). Reachable from
+# home LAN/VLANs via the UDM static route and from remote devices via
+# NetBird routing peers; never NATed on MikroTik, no public DNS record exists.
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik-internal
+  namespace: traefik
+  labels:
+    app.kubernetes.io/part-of: traefik
+  annotations:
+    metallb.io/loadBalancerIPs: 192.168.253.2
+spec:
+  type: LoadBalancer
+  selector:
+    # Traefik pod label set by chart v40.2.0 (templates/_helpers.tpl).
+    app.kubernetes.io/name: traefik
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8445 # entrypoint "internal" containerPort from ports.internal

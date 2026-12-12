@@ -5,6 +5,11 @@ ipPool:
   ranges:
     - 192.168.254.0/24
 
+internalIpPool:
+  name: internal
+  ranges:
+    - 192.168.253.0/24
+
 bgp:
   asn:
     mine: 64513

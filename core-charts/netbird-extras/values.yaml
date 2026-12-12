@@ -1,0 +1,18 @@
+namespace: netbird
+
+# Pinned to a release tag; bump deliberately (https://github.com/netbirdio/netbird/releases).
+# The client re-registers via the setup key on restart, so upgrades are self-healing.
+image:
+  repository: netbirdio/netbird
+  tag: v0.85.0
+
+# Sealed secret holding NB_SETUP_KEY; create with utils/create-secret-template.sh.
+setupKeySecret:
+  name: netbird-setup-key
+  key: NB_SETUP_KEY
+
+logLevel: info
+
+# One routing peer per ingress node; multiple peers fail over for the advertised network.
+nodeSelector:
+  ldtteam.com/ingress: "true"
