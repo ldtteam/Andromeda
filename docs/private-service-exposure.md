@@ -1,6 +1,6 @@
 # Private Service Exposure — Design
 
-Status: **design, not yet implemented**. External facts verified against upstream sources (links inline); repo facts reference files in this repository.
+Status: **repo side implemented** (charts + ArgoCD apps committed); cluster rollout pending the user-side NetBird/UDM/MikroTik steps below. External facts verified against upstream sources (links inline); repo facts reference files in this repository.
 
 ## 0. Topology (corrected)
 
