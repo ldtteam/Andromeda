@@ -2,6 +2,8 @@
 
 Status: **repo side implemented** (charts + ArgoCD apps committed); cluster rollout pending the user-side NetBird/UDM/MikroTik steps below. External facts verified against upstream sources (links inline); repo facts reference files in this repository.
 
+Runbook for adding a service to the private plane: `docs/exposing-private-services.md`.
+
 ## 0. Topology (corrected)
 
 Two separate routed networks, joined by one interconnect link:
