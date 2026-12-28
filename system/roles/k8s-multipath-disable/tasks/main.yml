@@ -1,0 +1,86 @@
+---
+# Disable multipath handling on a Kubernetes node — interruption-free:
+# no drain, no reboot. Stopping and disabling the daemon is a live change,
+# and because the units are disabled they also stay disabled across future
+# reboots, so no maintenance window is ever needed.
+#
+# Why: Longhorn's CSI driver mounts its raw device nodes (/dev/longhorn/pvc-…)
+# directly. If multipathd has claimed such a device into a multipath map, the
+# kernel refuses that mount (EBUSY / "Can't open blockdev") and the pod sits
+# in FailedMount forever. Releasing idle maps frees the devices; kubelet's
+# periodic volume retries then mount them and the pod starts by itself — no
+# pod restart required. Maps that are in use (mounted) are never touched, so
+# running workloads are unaffected.
+
+- name: Locate the multipath systemd units
+  # Nodes without multipath-tools installed simply have no such units; the
+  # guard below keeps the playbook a no-op on them instead of failing.
+  ansible.builtin.find:
+    paths:
+      - /lib/systemd/system
+      - /usr/lib/systemd/system
+      - /etc/systemd/system
+    patterns: "multipath*"
+  register: multipath_unit_files
+
+- name: Stop and disable the multipath daemon and its control socket
+  when: multipath_unit_files.files | length > 0
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ k8s_multipath_disable_units }}"
+  # 'enabled: false' removes the sysinit.target.wants / sockets.target.wants
+  # symlinks — without it the daemon would come back at the next reboot and
+  # re-claim the devices, breaking the volumes again.
+
+- name: Flush multipath maps that are not in use
+  when: multipath_unit_files.files | length > 0
+  ansible.builtin.shell: |
+    # Runs under /bin/sh (dash on Ubuntu) — keep this POSIX; bashisms like
+    # 'set -o pipefail' abort the task immediately.
+    set -u
+    flushed=0
+    for name in $(multipath -ll 2>/dev/null | awk '/^mpath/ {print $1}' | sort -u); do
+      # A map mounted anywhere is skipped: the kernel would refuse its
+      # removal anyway (multipath -f would then fail and report FAILED),
+      # and leaving it in place protects the workload using it.
+      if grep -q "^/dev/mapper/${name} " /proc/mounts; then
+        echo "SKIP ${name} (mounted)"
+        continue
+      fi
+      if multipath -f "${name}"; then
+        echo "FLUSHED ${name}"
+        flushed=$((flushed + 1))
+      else
+        echo "FAILED ${name}"
+      fi
+    done
+    echo "flushed=${flushed}"
+  register: flush_result
+  changed_when: "'flushed=0' not in flush_result.stdout"
+  # 'multipath -f' talks to the kernel device-mapper directly and works with
+  # the daemon stopped. The underlying sd devices stay visible — only the dm
+  # maps are removed, which is exactly what releases the Longhorn LUNs.
+
+- name: Check the state of the multipath units after the change
+  when: multipath_unit_files.files | length > 0
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+  register: unit_status
+  loop: "{{ k8s_multipath_disable_units }}"
+
+- name: Assert the multipath units are stopped and disabled
+  # Skipped in --check mode: nothing is actually stopped there, so the
+  # post-change state would (correctly) still show the units as active.
+  # The systemd module's info-mode result carries the unit properties under
+  # 'status' (ActiveState / UnitFileState), not as top-level keys; the
+  # default/get guards keep aliases and masked units from breaking lookup.
+  when: multipath_unit_files.files | length > 0 and not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - (item.status | default({})).get('ActiveState', 'unknown') != 'active'
+      - (item.status | default({})).get('UnitFileState', 'unknown') != 'enabled'
+    fail_msg: "multipath unit {{ item.name }} is still {{ item.status | default({}) }}"
+    success_msg: "multipath unit {{ item.name }} is stopped and disabled"
+  loop: "{{ unit_status.results }}"

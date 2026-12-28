@@ -1,0 +1,12 @@
+---
+# systemd units stopped and disabled on every Kubernetes node.
+# multipathd.service and multipathd.socket are the active units;
+# multipath-tools.service is an alias of multipathd.service, and
+# multipath-tools-boot.service is a masked boot helper. The latter two are
+# listed for completeness so the playbook also covers nodes whose unit
+# layout differs; stop/disable are no-ops (exit 0) on masked units.
+k8s_multipath_disable_units:
+  - multipathd.service
+  - multipathd.socket
+  - multipath-tools.service
+  - multipath-tools-boot.service

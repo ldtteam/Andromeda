@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  role_name: k8s_multipath_disable
+  author: andromeda
+  description: "Disables multipath handling on all Kubernetes nodes (interruption-free: no drain, no reboot)"
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm

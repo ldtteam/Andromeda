@@ -1,0 +1,18 @@
+# Disables multipath handling on every Kubernetes node — interruption-free.
+#
+# The multipath daemon is stopped and disabled live (no reboot: disabled
+# units also stay disabled across future reboots), and any existing
+# multipath maps that are not in use are flushed so Longhorn's CSI driver
+# can mount its raw device nodes again. No drain, no pod restarts: maps
+# that are mounted are never touched, and kubelet's periodic volume retries
+# pick the released devices up automatically.
+#
+# Usage:
+#   ansible-playbook playbooks/disable-node-multipath.yml
+#   ansible-playbook playbooks/disable-node-multipath.yml --limit 551-kubernetes
+- name: Disable multipath handling on all Kubernetes nodes
+  hosts: kubernetes
+  become: true
+  gather_facts: false
+  roles:
+    - role: k8s-multipath-disable

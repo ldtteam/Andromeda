@@ -28,6 +28,7 @@ Those four cluster operation nodes can be split into two categories:
 ### Maintenance automation
 - Node package updates (existing): `scripts/update-kubernetes-nodes.sh`
 - Worker disk expansion (new): `scripts/expand-kubernetes-worker-disks.sh`
+- Node multipath disable (new): `scripts/disable-node-multipath.sh` (interruption-free: no drain, no reboot)
 
 #### Expand worker VM disks
 This operation runs one worker node at a time and performs:
@@ -50,3 +51,14 @@ Common options:
 - `--skip-nodes <n1,n2>` exclude specific workers
 - `--force-reboot` reboot after expansion
 - `--extra-vars key=value` pass extra Ansible vars
+
+#### Disable node multipath handling
+Longhorn's CSI driver mounts its raw device nodes (`/dev/longhorn/pvc-…`) directly. When
+multipathd claims such a device into a multipath map, the kernel refuses that mount
+(`EBUSY` / `Can't open blockdev`) and the pod is stuck in `FailedMount` indefinitely.
+
+This automation stops and disables `multipathd` (service and socket) and flushes multipath
+maps that are not in use — **interruption-free**: no drain, no reboot. The units are
+disabled, so they stay disabled across future reboots as well; mounted maps are never
+touched, so running workloads are unaffected. Pods recover on kubelet's next volume
+retry, automatically.
