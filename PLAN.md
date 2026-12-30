@@ -24,6 +24,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-30 | S1b | sealed-secrets chart 2.16.0 → 2.22.0 (controller 0.41.2) | pushed 07c9475; verified Synced/Healthy rev=2.22.0, controller 0.41.2 1/1, all SealedSecrets re-unsealed successfully; keys backed up first |
 | 2026-12-30 | S5 | CNPG chart 0.27.0 → 0.30.0 (operator 1.31.0) | pushed 82ea3c4; verified Synced/Healthy, operator 1.31.0 1/1 0 errors, 7/7 clusters healthy, CRDs 10→11 additive; pre-upgrade snapshots taken |
 | 2026-12-30 | S7 | cert-manager chart v1.20.2 → v1.22.0 | pushed 6f60573; verified Synced/Healthy, all components v1.22.0 0 errors, 4/4 issuers True, 26 certs Ready, webhook stayed 0.10.0 |
+| 2026-12-30 | S2 | ingress-nginx chart 4.7.0 → 4.15.1 (controller 1.15.1) + hook-Skip workaround | pushed f99acd5 + 77b11d6; verified Synced/Healthy rev=4.15.1, 4/4 pods v1.15.1 one per zone, allow-snippet kept, 22 ingresses intact, webhook active, Grafana 302 end-to-end |
 
 ---
 
@@ -63,7 +64,7 @@ Steps:
 
 ## Phase 1 — Security-critical updates
 
-### S2 · ingress-nginx — controller 1.8.0 carries a CRITICAL RCE `[ ]`
+### S2 · ingress-nginx — controller 1.8.0 carries a CRITICAL RCE `[x]`
 
 - Pin: `core-service/templates/ingress.yaml:18` → chart `4.7.0`; running controller **v1.8.0**
 - Target: chart **4.15.1** → controller **1.15.1** (10 known vulns, none CRITICAL/HIGH)
@@ -76,7 +77,38 @@ Steps:
   - **MODERATE** auth-secret file path traversal (fixed 1.11.5 / 1.12.1); resource-allocation DoS (fixed 1.13.7 / 1.14.3)
 - Context: nginx still fronts Grafana and others while the Traefik migration is in progress
   (`docs/private-service-exposure.md`).
-- Verify after: controller pod image `v1.15.1`; ingress routes unchanged; Grafana still reachable.
+- Pushed as f99acd5 (bump) + 77b11d6 (admission-hook deadlock workaround), verified 2026-12-30:
+  app `Synced/Healthy` rev=4.15.1; controller **4/4 pods v1.15.1** (0 restarts), one per zone
+  (titawin/adhil/nembus/veritate); ConfigMap keeps `allow-snippet-annotations: "true"`; 22 ingresses
+  intact (the backup snapshot's 34 was a flaky `kubectl -A` duplicate-read artifact — confirmed 22 by
+  a per-namespace sum + direct per-ingress queries); `discord-redirect-ingress` snippet preserved
+  (maven.parchmentmc.net/.org); admission webhook VWC + cert intact and active; service LB
+  192.168.254.1; Grafana answers end-to-end through the new controller (HTTP 302, 0.1s). Controller
+  logs clean — only expected Rancher watch-connection timeouts + the pre-existing `patreon-tls` (O7).
+- Notes:
+  - **(a) `controller.allowSnippetAnnotations: true` kept explicit.** Chart 4.7.0 hardcodes
+    `allow-snippet-annotations: "true"` into the controller ConfigMap; 4.15.1 flips the default to
+    `false`, so without the override the key vanishes and `discord-redirect-ingress` (which uses
+    `nginx.ingress.kubernetes.io/configuration-snippet`) silently breaks. Upstream
+    kubernetes/ingress-nginx#11084: "Disabled is default." **Cleanup: review/remove the snippet in
+    `discord-redirect-ingress` long-term, then drop this override.**
+  - **(b) ArgoCD 2.13 admission-hook deadlock → `hook: Skip` workaround (TEMPORARY).** ArgoCD 2.13
+    deadlocks on the ingress-nginx `admission-create` PreSync hook Job (it completes and is deleted by
+    the `hook-succeeded` policy before ArgoCD registers completion → the sync waits forever). Known
+    upstream: kubernetes/ingress-nginx#14004 (exact scenario), argoproj/argo-cd#6880 (`version:2.13`,
+    closed — fix "expected to ship with 3.0"), argoproj/argo-cd#21055 (`version:2.14`); chart PR
+    kubernetes/ingress-nginx#13483 closed unmerged. Applied the official ArgoCD workaround
+    `controller.admissionWebhooks.annotations: argocd.argoproj.io/hook: Skip` → ArgoCD skips the hook
+    jobs; webhook config + cert stay (cert valid to 2123-05-07). Chosen over disabling
+    `admissionWebhooks` (loses the validation guardrail) or reverting (leaves the CRITICAL unpatched).
+    **Remove this block after S4 (ArgoCD 3.6.7 ≥ 3.0) lands the root-cause fix.**
+  - **(c) Per-zone anti-affinity rollout drain.** Controller podAntiAffinity is `required` per zone →
+    max 1 controller pod/zone; 4 zones × 2 ingress-labeled nodes → ceiling of 4 (= HPA max). During
+    the rollout, surge pods couldn't schedule while old v1.8.0 pods held their zones
+    (`FailedScheduling … pod anti-affinity rules`); it looked deadlocked but **drained on its own** as
+    old pods terminated sequentially (maxUnavailable=1 — `4ft7v` then `lrlxh` each freed their zone for
+    the next v1.15.1 pod). First real controller rollout since install (4.7.0 started from zero pods).
+    **Expect the same slow drain on future controller bumps — let it drain; don't force-delete pods.**
 
 ### S3 · Traefik — 45 advisories at 3.7.1, incl. 2 CRITICAL auth bypasses `[ ]`
 
