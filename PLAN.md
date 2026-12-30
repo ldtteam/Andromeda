@@ -27,6 +27,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-30 | S2 | ingress-nginx chart 4.7.0 → 4.15.1 (controller 1.15.1) + hook-Skip workaround | pushed f99acd5 + 77b11d6; verified Synced/Healthy rev=4.15.1, 4/4 pods v1.15.1 one per zone, allow-snippet kept, 22 ingresses intact, webhook active, Grafana 302 end-to-end |
 | 2026-12-30 | S3 | traefik chart v40.2.0 → 43.4.0 (controller v3.7.1 → v3.8.3) | pushed c2325aea8; verified Synced/Healthy rev=43.4.0, 3/3 pods v3.8.3 0-restart on 3 zones, Gateway Accepted/Programmed, public LB answers, Services+IngressRoutes intact; surfaced Gateway-API v1.5.1 < v1.7.0 gap (O8 → M11) |
 | 2026-12-30 | S2-followup | maven.parchmentmc.org restored (S2 regression): annotations-risk-level=Critical + selfHeal on ingress app | pushed c51de7a + 4d3e6a8; verified 0 snippet-rejection errors (90s, 4 pods), both server_name blocks live in nginx config (was 0 refs), real Let's Encrypt cert served (was Fake Cert), request forwards HTTP 302 |
+| 2026-12-30 | M11 | Gateway API CRDs v1.5.1 → v1.7.1 (experimental channel, CRDs+VAPs) | pushed 1295fa8; app Synced/Healthy; tcproutes/tlsroutes/udproutes now serve v1 → traefik O8 watch errors cleared (0 in 3 min, 3/3 pods, no restart); Gateway still Programmed |
 
 ---
 
@@ -335,13 +336,19 @@ Steps:
 - Pin: `core-service/templates/maven-operator.yaml` → floating range `>=0.3.0-0 <1.0.0-0` (ghcr.io/marchermans/charts)
 - Target: pin to the current concrete version. (Own chart — coordinate with its release cadence.)
 
-### M11 · Gateway API CRDs `[ ]`
+### M11 · Gateway API CRDs `[x]`
 - Pin: `core-service/templates/gateway-api.yaml:25` → `v1.5.1` (experimental channel, CRDs only)
 - Target: **v1.7.1** (latest, released 2026-12-18). CRDs only → low risk. Traefik depends on these.
 - **Now required by S3**: traefik 3.8.3's experimental kubernetesgateway provider needs Gateway API
   CRDs ≥ v1.7.0 for its TCPRoute/TLSRoute/UDPRoute watches. The cluster's v1.5.1 is below that floor
   (its `tcproutes.gateway.networking.k8s.io` serves only `v1alpha2`) → the repeating traefik watch
   errors (O8). Bumping the pin to v1.7.1 clears them.
+- **Done 2026-12-30** (1295fa8f78, pushed + verified). Pre-checks: CRD set additive (nothing removed;
+  +3 files — xbackends/xtelemetrypolicies CRDs, vap_externalauthheaders VAP); gateways/gatewayclasses
+  keep v1 served+storage in both versions. App reconciled Synced/Healthy (~4 min — large CRD replaces;
+  no selfHeal needed, a targetRevision change is a normal git-driven sync). All 14 CRDs + 2 VAPs/bindings
+  applied; tcproutes/tlsroutes/udproutes now serve v1 (were v1alpha2-only) → traefik O8 errors stopped
+  (0 in last 3 min across all 3 pods, no restart); traefik Gateway still Programmed=True.
 
 ### M12 · Outside this repo (track separately) `[ ]`
 - Rancher **2.11.3** (cattle-system) and RKE2 **v1.32.13** (kube-system) are not managed by
@@ -409,12 +416,14 @@ tuning lease timings or API-server health; watch the restart cadence.
 `chiselsandbits-patreon-redirector/patreon-tls`: "Issuing certificate as Secret does not exist"
 — the Certificate targets a Secret that was never created. Pre-existing (66d); belongs to the
 chiselsandbits repo, not core-service. Investigate there.
-### O8 · traefik TCPRoute/gateway watch errors — Gateway API version gap `[ ]` — fix via M11
+### O8 · traefik TCPRoute/gateway watch errors — Gateway API version gap `[x]` — fixed by M11
 All 3 traefik 3.8.3 pods log every ~1–2 s: `Cannot list or watch *v1.TCPRoute … install the Gateway
 API CRDs v1.7.0 or later (get tcproutes.gateway.networking.k8s.io)`. Cluster Gateway API is v1.5.1,
 below traefik 3.8.3's floor. Non-fatal noise (no gateway-group TCPRoute/UDPRoute/TLSRoute objects;
 Gateway Programmed; public plane answers; traefik.io routing fine). Resolved by M11 (Gateway API CRDs
 → v1.7.1). Surfaced by the S3 bump's stricter Gateway-API requirement.
+  **DONE 2026-12-30** via M11 (1295fa8): route CRDs now serve v1 → traefik "Cannot list or watch
+  *v1.TCPRoute" errors at 0 in the last 3 min (was every ~1–2 s); no traefik restart needed.
 
 ---
 
