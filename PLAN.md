@@ -21,12 +21,13 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | Date | Item | Change | Result |
 |---|---|---|---|
 | 2026-12-30 | S1a | sealed-secrets repoURL → bitnami.github.io | pushed 51ff7f7; verified Synced/Healthy, chart resolved from new repo, controller 0.27.0 unchanged |
+| 2026-12-30 | S1b | sealed-secrets chart 2.16.0 → 2.22.0 (controller 0.41.2) | pushed 07c9475; verified Synced/Healthy rev=2.22.0, controller 0.41.2 1/1, all SealedSecrets re-unsealed successfully; keys backed up first |
 
 ---
 
 ## Phase 0 — Broken now
 
-### S1 · sealed-secrets — chart repo moved; app cannot reconcile `[x] S1a · S1b pending`
+### S1 · sealed-secrets — chart repo moved; app cannot reconcile `[x]`
 
 - Pin: `core-service/templates/sealed-secrets.yaml:15` (repoURL), `:17` (targetRevision `v2.16.0`)
 - Running: controller **0.27.0** (kube-system); ArgoCD app health **Unknown**
@@ -43,7 +44,16 @@ Steps:
   chart 2.16.0 still present). Pushed as 51ff7f7, verified 2026-12-30: app `Synced/Healthy`, error
   condition cleared, `status.sync.revisions` = `[v2.16.0, 51ff7f7…]` — chart resolved from the new
   repo at the same version; controller pod untouched (0.27.0, 1/1, no restart). Content-neutral as intended.
-- [ ] **S1b** — targetRevision `v2.16.0` → `2.22.0` (controller **0.41.2**, OSV clean). Fixes GHSA-465p.
+- [x] **S1b** — targetRevision `v2.16.0` → `2.22.0` (controller **0.41.2**, OSV clean). Fixes
+  GHSA-465p-v42x-3fmj. Pushed as 07c9475, verified 2026-12-30: app `Synced/Healthy` rev=2.22.0,
+  controller pod 0.41.2 1/1 (0 restarts), and every SealedSecret re-unsealed successfully with the
+  pre-existing keys (0.41.2 is backward compatible with 0.27.0-era keys — no re-seal needed).
+  Key backup taken **before** the upgrade: all 34 key secrets exported to
+  `~/andromeda-backups/sealed-secrets-keys-2026-12-30.yaml` (chmod 600,
+  sha256 e3b076f71c7a116563ceb75d80509dbad26f416e49f100940b9321a8ab307877); the daily
+  `backup-masterkey` cronjob (Backblaze `ldtteam-key-backup`) verified successful
+  2026-12-30T01:00:11Z. Keep an off-machine copy of the backup file (password manager /
+  encrypted storage) — never commit it.
 - Verify after each: app `Synced/Healthy`; after S1b controller pod runs 0.41.2; existing SealedSecrets
   still decrypt (controller upgrade is backward compatible — no re-seal needed; verify one decrypts).
 
