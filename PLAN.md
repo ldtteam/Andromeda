@@ -20,13 +20,13 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 
 | Date | Item | Change | Result |
 |---|---|---|---|
-| 2026-12-30 | S1a | sealed-secrets repoURL → bitnami.github.io | applied locally; awaiting commit/push |
+| 2026-12-30 | S1a | sealed-secrets repoURL → bitnami.github.io | pushed 51ff7f7; verified Synced/Healthy, chart resolved from new repo, controller 0.27.0 unchanged |
 
 ---
 
 ## Phase 0 — Broken now
 
-### S1 · sealed-secrets — chart repo moved; app cannot reconcile `[~] S1a`
+### S1 · sealed-secrets — chart repo moved; app cannot reconcile `[x] S1a · S1b pending`
 
 - Pin: `core-service/templates/sealed-secrets.yaml:15` (repoURL), `:17` (targetRevision `v2.16.0`)
 - Running: controller **0.27.0** (kube-system); ArgoCD app health **Unknown**
@@ -39,8 +39,10 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 
 Steps:
 
-- [~] **S1a** — repoURL → `https://bitnami.github.io/sealed-secrets` (verified live: index reachable,
-  chart 2.16.0 still present). Restores reconciliation at the current version. Applied locally.
+- [x] **S1a** — repoURL → `https://bitnami.github.io/sealed-secrets` (verified live: index reachable,
+  chart 2.16.0 still present). Pushed as 51ff7f7, verified 2026-12-30: app `Synced/Healthy`, error
+  condition cleared, `status.sync.revisions` = `[v2.16.0, 51ff7f7…]` — chart resolved from the new
+  repo at the same version; controller pod untouched (0.27.0, 1/1, no restart). Content-neutral as intended.
 - [ ] **S1b** — targetRevision `v2.16.0` → `2.22.0` (controller **0.41.2**, OSV clean). Fixes GHSA-465p.
 - Verify after each: app `Synced/Healthy`; after S1b controller pod runs 0.41.2; existing SealedSecrets
   still decrypt (controller upgrade is backward compatible — no re-seal needed; verify one decrypts).
@@ -276,7 +278,7 @@ if possible.
 
 ## Phase 4 — Operational flags (from live cluster, 2026-12-30)
 
-### O1 · sealed-secrets app health Unknown `[~]` — fixed by S1a (pending push)
+### O1 · sealed-secrets app health Unknown `[x]` — fixed by S1a (51ff7f7, verified Synced/Healthy)
 ### O2 · prometheus app OutOfSync + Degraded `[ ]` — investigate before/during S8
 ### O3 · ldtteam, donator-auth, donator-auth-ha, parchment-versioning OutOfSync `[ ]`
   Leaf apps from external repos (LSAT etc.) — outside this repo; investigate in those repos.
