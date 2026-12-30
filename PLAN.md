@@ -25,6 +25,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-30 | S5 | CNPG chart 0.27.0 → 0.30.0 (operator 1.31.0) | pushed 82ea3c4; verified Synced/Healthy, operator 1.31.0 1/1 0 errors, 7/7 clusters healthy, CRDs 10→11 additive; pre-upgrade snapshots taken |
 | 2026-12-30 | S7 | cert-manager chart v1.20.2 → v1.22.0 | pushed 6f60573; verified Synced/Healthy, all components v1.22.0 0 errors, 4/4 issuers True, 26 certs Ready, webhook stayed 0.10.0 |
 | 2026-12-30 | S2 | ingress-nginx chart 4.7.0 → 4.15.1 (controller 1.15.1) + hook-Skip workaround | pushed f99acd5 + 77b11d6; verified Synced/Healthy rev=4.15.1, 4/4 pods v1.15.1 one per zone, allow-snippet kept, 22 ingresses intact, webhook active, Grafana 302 end-to-end |
+| 2026-12-30 | S3 | traefik chart v40.2.0 → 43.4.0 (controller v3.7.1 → v3.8.3) | pushed c2325aea8; verified Synced/Healthy rev=43.4.0, 3/3 pods v3.8.3 0-restart on 3 zones, Gateway Accepted/Programmed, public LB answers, Services+IngressRoutes intact; surfaced Gateway-API v1.5.1 < v1.7.0 gap (O8 → M11) |
 
 ---
 
@@ -110,7 +111,7 @@ Steps:
     the next v1.15.1 pod). First real controller rollout since install (4.7.0 started from zero pods).
     **Expect the same slow drain on future controller bumps — let it drain; don't force-delete pods.**
 
-### S3 · Traefik — 45 advisories at 3.7.1, incl. 2 CRITICAL auth bypasses `[ ]`
+### S3 · Traefik — 45 advisories at 3.7.1, incl. 2 CRITICAL auth bypasses `[x]`
 
 - Pin: `core-service/templates/traefik.yaml:23` → chart `v40.2.0`; running **v3.7.1**
 - Target: chart **43.4.0** → **v3.8.3** (OSV: clean)
@@ -128,6 +129,38 @@ Steps:
   moved). `allowCrossNamespace: true` widens the cross-namespace surface these GHSAs target; the bump
   fixes the bypasses.
 - Verify after: traefik pod `v3.8.3`; Gateway/IngressRoute routes unchanged; internal 8445 plane still answers.
+- Pushed as c2325aea8 (traefik.yaml only, +1 −1: `targetRevision: v40.2.0` → `43.4.0`), verified
+  2026-12-30: app `Synced/Healthy` rev=43.4.0; **3/3 pods v3.8.3** (0 restarts) on 351/451/550
+  (titawin/adhil/nembus — 3 distinct zones); Gateway `traefik-gateway` Accepted=True Programmed=True
+  (address 192.168.254.2); public LB 192.168.254.2:443 answers (404 for an unrouted host = traefik
+  serving); Services intact (`traefik` LB 80/443 → 192.168.254.2; `traefik-internal` LB 443→8445 →
+  192.168.253.2); IngressRoutes present (2: hermans-code-usenet-internal, grafana-internal);
+  ServiceMonitor `jobLabel` dropped by the chart as expected (selector intact) — re-check any
+  job-filtered dashboards. Internal 8445 plane is not externally probeable from the workstation
+  (no WAN NAT on 192.168.253.2); its entrypoint is configured, pods ready, logs clean on it.
+- Notes:
+  - **(a) Render diff 40.2.0 → 43.4.0 (production values) was additive-only.** image v3.7.1→v3.8.3;
+    NEW namespaced Role/RoleBinding (traefik reads its own pod → OpenTelemetry attrs); ClusterRole
+    **dropped** cluster-wide `pods get` (least-privilege) and **added** read-only list/watch on
+    `certificates.k8s.io/clustertrustbundles` + `listenersets` (Gateway-API resources 3.8 uses);
+    +3 Deployment args (`providers.kubernetesgateway.gatewayClass=traefik`;
+    `requestAcceptGraceTimeout=5s` on web/websecure → graceful drain, fewer dropped conns on rollout);
+    ServiceMonitor default `jobLabel: traefik` removed; version/chart labels. **All 24 config flags
+    preserved, no values key moved, no resource removed.**
+  - **(b) Pin `43.4.0` (no `v`).** The traefik helm index contains zero v-prefixed versions; the old
+    `v40.2.0` resolved via ArgoCD/helm semver v-prefix normalization. The new pin uses the exact
+    index string (boring/safe; both forms would resolve).
+  - **(c) Smooth rollout.** 3 replicas < 4 zones → a free zone for the surge pod → no anti-affinity
+    contention (contrast S2's 4-in-4 drain). ~100 s total.
+  - **(d) Finding → O8 / M11.** All 3 pods log every ~1–2 s `ERR Cannot list or watch *v1.TCPRoute …
+    install the Gateway API CRDs v1.7.0 or later (get tcproutes.gateway.networking.k8s.io)`.
+    Traefik 3.8.3's experimental kubernetesgateway provider requires Gateway API CRDs ≥ v1.7.0; this
+    cluster pins v1.5.1 (its `tcproutes.gateway.networking.k8s.io` CRD serves only `v1alpha2`).
+    **Non-fatal**: zero gateway-group TCPRoute/UDPRoute/TLSRoute objects exist, Gateway is Programmed,
+    the public plane answers, traefik.io routing is unaffected — it is watch-setup noise plus a
+    version-gap signal. Likely surfaced by the bump (3.8.3 raised the floor; `experimentalChannel`
+    was already enabled in 40.2.0), but pre-upgrade pod logs were not captured, so 3.7.1's state is
+    unconfirmed. Fix = **M11** (Gateway API CRDs v1.5.1 → v1.7.1). Do **not** revert S3 for this.
 
 ### S4 · ArgoCD — 22 advisories at 2.13.0, incl. 2 CRITICAL; only 3.x clears them `[ ]`
 
@@ -287,8 +320,12 @@ Steps:
 - Target: pin to the current concrete version. (Own chart — coordinate with its release cadence.)
 
 ### M11 · Gateway API CRDs `[ ]`
-- Pin: `core-service/templates/gateway-api.yaml` → `v1.5.1` (experimental channel, CRDs only)
-- Target: check latest release; CRDs only → low risk. Traefik depends on these.
+- Pin: `core-service/templates/gateway-api.yaml:25` → `v1.5.1` (experimental channel, CRDs only)
+- Target: **v1.7.1** (latest, released 2026-12-18). CRDs only → low risk. Traefik depends on these.
+- **Now required by S3**: traefik 3.8.3's experimental kubernetesgateway provider needs Gateway API
+  CRDs ≥ v1.7.0 for its TCPRoute/TLSRoute/UDPRoute watches. The cluster's v1.5.1 is below that floor
+  (its `tcproutes.gateway.networking.k8s.io` serves only `v1alpha2`) → the repeating traefik watch
+  errors (O8). Bumping the pin to v1.7.1 clears them.
 
 ### M12 · Outside this repo (track separately) `[ ]`
 - Rancher **2.11.3** (cattle-system) and RKE2 **v1.32.13** (kube-system) are not managed by
@@ -356,6 +393,12 @@ tuning lease timings or API-server health; watch the restart cadence.
 `chiselsandbits-patreon-redirector/patreon-tls`: "Issuing certificate as Secret does not exist"
 — the Certificate targets a Secret that was never created. Pre-existing (66d); belongs to the
 chiselsandbits repo, not core-service. Investigate there.
+### O8 · traefik TCPRoute/gateway watch errors — Gateway API version gap `[ ]` — fix via M11
+All 3 traefik 3.8.3 pods log every ~1–2 s: `Cannot list or watch *v1.TCPRoute … install the Gateway
+API CRDs v1.7.0 or later (get tcproutes.gateway.networking.k8s.io)`. Cluster Gateway API is v1.5.1,
+below traefik 3.8.3's floor. Non-fatal noise (no gateway-group TCPRoute/UDPRoute/TLSRoute objects;
+Gateway Programmed; public plane answers; traefik.io routing fine). Resolved by M11 (Gateway API CRDs
+→ v1.7.1). Surfaced by the S3 bump's stricter Gateway-API requirement.
 
 ---
 
