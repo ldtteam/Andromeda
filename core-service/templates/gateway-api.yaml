@@ -21,8 +21,12 @@ spec:
       - Replace=true
   sources:
     - repoURL: https://github.com/kubernetes-sigs/gateway-api
-      # NOTE: check https://github.com/kubernetes-sigs/gateway-api/releases for the latest stable
-      targetRevision: v1.5.1
+      # M11: v1.5.1 -> v1.7.1 (latest stable). Traefik 3.8.3's experimental kubernetesgateway
+      # provider needs Gateway API CRDs >= v1.7.0 (clears the O8 TCPRoute watch errors on v1.5.1,
+      # whose tcproutes serves only v1alpha2). CRD set is additive (nothing removed, +3 new);
+      # gateways/gatewayclasses keep v1 served+storage in both versions, so the live traefik
+      # Gateway/GatewayClass (the only Gateway-API resources here) are unaffected.
+      targetRevision: v1.7.1
       # Experimental channel is a superset of standard — includes TCPRoute, TLSRoute etc.
       # which Traefik can use when migrating services off nginx-ingress.
       path: config/crd/experimental
