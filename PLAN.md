@@ -329,7 +329,8 @@ chiselsandbits repo, not core-service. Investigate there.
 
 ## Suggested order
 
-S1a → S1b → S5 (small, clean) → S7 → S2 → S3 → S6 → S4 (biggest, test first) → S8 →
+S1a → S1b → S5 (small, clean) → S7 → S2 → S3 → S6 → S8 → S4 (dedicated session, last in
+Phase 1 — biggest change, control plane, test in staging first) →
 Phase 2 (M1–M12, one at a time) → Phase 3 (config, alongside the S-bumps) → O-flags as discovered.
 
 ## Method & sources
