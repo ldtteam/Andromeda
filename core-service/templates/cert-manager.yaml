@@ -17,7 +17,8 @@ spec:
     - repoURL: https://charts.jetstack.io
       chart: cert-manager
       # NOTE: check https://artifacthub.io/packages/helm/cert-manager/cert-manager for the latest stable
-      targetRevision: v1.20.2
+      # S7: chart v1.20.2 -> v1.22.0 (controller v1.22.0; clears GHSA-8rvj-mm4h-c258 DNS01 solver-policy bypass, fixed 1.19.6/1.20.3)
+      targetRevision: v1.22.0
       helm:
         valuesObject:
           crds:
