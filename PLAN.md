@@ -1,0 +1,300 @@
+# Andromeda — Core Services Update & Security Plan
+
+Living document. **One change at a time**: apply → verify in cluster → commit/push → mark done here.
+
+Last updated: 2026-12-30.
+
+## Status legend
+
+- `[ ]` pending
+- `[~]` applied locally (not yet committed/pushed)
+- `[x]` done (pushed + verified in cluster)
+
+## Verification method (2026-12-30)
+
+Three-way check per item: repo template pin vs upstream chart `index.yaml` (latest) vs images actually
+running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.osv.dev) + GitHub advisories
+(Strimzi from strimzi.io/security). Cluster API was reachable during inventory.
+
+## Progress log
+
+| Date | Item | Change | Result |
+|---|---|---|---|
+| 2026-12-30 | S1a | sealed-secrets repoURL → bitnami.github.io | applied locally; awaiting commit/push |
+
+---
+
+## Phase 0 — Broken now
+
+### S1 · sealed-secrets — chart repo moved; app cannot reconcile `[~] S1a`
+
+- Pin: `core-service/templates/sealed-secrets.yaml:15` (repoURL), `:17` (targetRevision `v2.16.0`)
+- Running: controller **0.27.0** (kube-system); ArgoCD app health **Unknown**
+- Problem: `https://bitnami-labs.github.io/sealed-secrets` returns **404** — project moved to
+  `github.com/bitnami/sealed-secrets` (June 2026, issue #1982). ArgoCD error:
+  `failed to fetch https://bitnami-labs.github.io/sealed-secrets/index.yaml : 404 Not Found`.
+  Controller is frozen at 0.27.0; nothing can rotate or update it.
+- Advisory at 0.27.0: **GHSA-465p-v42x-3fmj** (MODERATE — Rotate API allows scope widening from
+  namespace-wide to cluster-wide), fixed 0.36.0.
+
+Steps:
+
+- [~] **S1a** — repoURL → `https://bitnami.github.io/sealed-secrets` (verified live: index reachable,
+  chart 2.16.0 still present). Restores reconciliation at the current version. Applied locally.
+- [ ] **S1b** — targetRevision `v2.16.0` → `2.22.0` (controller **0.41.2**, OSV clean). Fixes GHSA-465p.
+- Verify after each: app `Synced/Healthy`; after S1b controller pod runs 0.41.2; existing SealedSecrets
+  still decrypt (controller upgrade is backward compatible — no re-seal needed; verify one decrypts).
+
+---
+
+## Phase 1 — Security-critical updates
+
+### S2 · ingress-nginx — controller 1.8.0 carries a CRITICAL RCE `[ ]`
+
+- Pin: `core-service/templates/ingress.yaml:18` → chart `4.7.0`; running controller **v1.8.0**
+- Target: chart **4.15.1** → controller **1.15.1** (10 known vulns, none CRITICAL/HIGH)
+- Advisories at 1.8.0 (21 total, OSV):
+  - **CRITICAL** GHSA-mgvx-rpfc-9mpv — admission controller RCE escalation (fixed 1.11.5 / 1.12.1)
+  - **HIGH** GHSA-5wj4-wffq-3378 + GHSA-fp9f-44c2-cw27 — annotation injection → arbitrary command
+    execution, the CVE-2025-1974 class (fixed 1.9.0)
+  - **HIGH** config injection via `auth-tls-match-cn`, `auth-url`, `mirror` annotations (fixed 1.11.5 / 1.12.1)
+  - **HIGH** injection via `auth-method` annotation and `rules.http.paths.path` (fixed 1.13.7 / 1.14.3)
+  - **MODERATE** auth-secret file path traversal (fixed 1.11.5 / 1.12.1); resource-allocation DoS (fixed 1.13.7 / 1.14.3)
+- Context: nginx still fronts Grafana and others while the Traefik migration is in progress
+  (`docs/private-service-exposure.md`).
+- Verify after: controller pod image `v1.15.1`; ingress routes unchanged; Grafana still reachable.
+
+### S3 · Traefik — 45 advisories at 3.7.1, incl. 2 CRITICAL auth bypasses `[ ]`
+
+- Pin: `core-service/templates/traefik.yaml:23` → chart `v40.2.0`; running **v3.7.1**
+- Target: chart **43.4.0** → **v3.8.3** (OSV: clean)
+- Advisories at 3.7.1 (45 total, OSV):
+  - **CRITICAL** GHSA-cxjq-mrr5-89rv — auth bypass via path traversal in ReplacePathRegex (fixed 3.7.7)
+  - **CRITICAL** GHSA-qqjf-53cj-pwvv — HTTP/3 backend NTLM connection reuse (fixed 3.7.13)
+  - **HIGH** GHSA-8rxv-jg7p-wvg3 RewriteTarget path-traversal auth bypass (3.7.8); GHSA-9cr8-q42q-g8m7
+    HTTP/3 mTLS bypass (3.7.3); GHSA-f52w-8j3h-j724 request-target smuggling (3.7.13);
+    GHSA-fgjj-px3w-67xx Gateway route identity collision → cross-namespace backend hijack (3.7.10);
+    GHSA-hrpp-p4fc-wwf8 ForwardAuth NTLM impersonation (3.7.16); GHSA-w4v4-9rw7-5326 request smuggling (3.7.13);
+    GHSA-v67p-phpq-fc8x header-sanitization trailer bypass (3.7.13); GHSA-xf64-8mw2-4gr2 StripPrefix auth bypass (3.7.3);
+    GHSA-3ccp-42pg-hgv6 cross-user response poisoning via CONNECT (3.7.9)
+  - **MODERATE** cluster of 2026 cross-namespace / ForwardAuth / SNICheck bypasses (fixed 3.7.3–3.7.13)
+- Caution: chart 40 → 43 is a big jump — diff rendered manifests before syncing (values keys may have
+  moved). `allowCrossNamespace: true` widens the cross-namespace surface these GHSAs target; the bump
+  fixes the bypasses.
+- Verify after: traefik pod `v3.8.3`; Gateway/IngressRoute routes unchanged; internal 8445 plane still answers.
+
+### S4 · ArgoCD — 22 advisories at 2.13.0, incl. 2 CRITICAL; only 3.x clears them `[ ]`
+
+- Pin: `core-service/templates/argocd.yaml:19` → chart `7.7.1`; running **v2.13.0**
+  (+ Dex 2.41.1, redis-ha 7.0.11/7.2.4, haproxy 2.9.4)
+- Target: chart **10.20.15** → **v3.6.7** (OSV: no CRITICAL/HIGH under the v3 module path)
+- Why not a small 2.x bump: the 2.13 chart line stops at 2.13.4 (chart 7.7.23) and the 2.14 line at
+  2.14.11 (chart 7.9.1) — the CRITICAL fixes (2.13.8 / 2.13.9) and the webhook-DoS fixes (2.14.20)
+  are unreachable via any 2.x chart. The AppProject-bypass and repo-server command-injection fixes
+  exist **only** in 3.3.15+. Only the 3.x chart line clears all 22.
+- Advisories at 2.13.0 (22 total, OSV):
+  - **CRITICAL** GHSA-2hj5-g64g-fp6p — XSS on repositories page (fixed 2.13.8)
+  - **CRITICAL** GHSA-786q-9hcg-v9ff — Project API Token exposes repository credentials
+    (fixed 2.13.9) — you store GHCR creds via `core-charts/argocd-extras`, so this is live exposure
+  - **CRITICAL** GHSA-fmxq-cgp8-87wp — AppProject destination/resource restrictions bypassed via
+    PreDelete/PostDelete hooks (fixed 3.3.15+)
+  - **HIGH** unauth DoS via malformed Bitbucket / Azure DevOps / Gogs webhooks (fixed 2.14.20 / 3.0.19 / 3.1.8)
+  - **HIGH** GHSA-j6cw-g6p4-7hch — repo-server command injection via SSH SOCKS5 proxy URL (fixed 3.3.15+)
+  - **HIGH** GHSA-h98r-wv3h-fr38 — stored XSS in app-link annotations → developer-to-admin escalation (3.2.12+)
+  - **MODERATE** secret values not scrubbed from patch errors (fixed 2.13.4); repo-credentials race crash
+  - GO-2026 ServerSideDiff secret-extraction family (fixed 3.2.11 / 3.3.9+)
+- Bundled fixes that come with the chart bump:
+  - Dex 2.41.1: GO-2024-2476 (serves deprecated TLS 1.0/1.1 + insecure ciphers)
+  - redis-ha 7.2.4/7.0.11: predate Oct-2025 Lua RCE fixes (CVE-2025-49844 / -46817 / -46818) and
+    CVE-2025-32023 (fixed 7.2.10) — verify subchart versions after the bump
+- Caution: 2.x → 3.x major jump. Test in a staging project first; chart values keys (redis-ha, rbac,
+  configs.params) may have moved. `exec.enabled: true` + broad exec RBAC is a separate hardening item (C1).
+- Verify after: server pod `v3.6.7`; all child Applications still Synced; SSO login works; RBAC intact.
+
+### S5 · CloudNativePG — CRITICAL metrics-exporter RCE at 1.28.0 `[ ]`
+
+- Pin: `core-service/templates/cloudnative-pg-operator.yaml:20` → chart `0.27.0`; running **1.28.0**
+- Target: chart **0.30.0** → **1.31.0** (OSV: clean)
+- Advisory: **CRITICAL** GHSA-423p-g724-fr39 — metrics exporter allows privilege escalation to
+  PostgreSQL superuser and OS RCE (fixed 1.28.3 / 1.29.1). You run
+  `monitoring.podMonitorEnabled: true`, so the exporter is deployed.
+- Verify after: operator pod `1.31.0`; clusters still healthy; PodMonitor still scraping.
+
+### S6 · Strimzi — HIGH mTLS CA-chain flaw + cross-namespace advisories at 0.49.1 `[ ]`
+
+- Pin: `core-service/templates/strimzi.yaml:20` → chart `0.49.1`; running operator **0.49.1**
+  with `watchAnyNamespace: true`
+- Target: chart **1.4.0** (Strimzi's own security page confirms 1.4.0 clears everything below)
+- Advisories affecting 0.49.1:
+  - **HIGH** CVE-2026-27134 — all CAs of a multi-CA chain trusted for mTLS auth (≥0.49.0; fixed 0.50.1/0.51.0)
+  - **MODERATE** CVE-2026-27133 — same CA-chain issue in Connect/MirrorMaker2 targets (≥0.47.0; fixed 0.50.1)
+  - **HIGH** CVE-2026-55225 — cross-namespace privesc via `entityOperator.watchedNamespace`
+    (≤1.0.0; fixed 1.0.1/1.1.0) — directly relevant with `watchAnyNamespace: true`
+  - **MODERATE** CVE-2026-55226 — Entity Operator keeps rights of both sub-operators (fixed 1.0.1/1.1.0)
+  - **MODERATE** GHSA-97gx-2h3j-xxp4 — cross-namespace Connect REST API access (≤1.3.1; fixed 1.4.0)
+  - **MODERATE** GHSA-mh47-7843-39r6 — Cruise Control secret contents in error messages (≥1.0.0; fixed 1.4.0)
+  - HTTP Bridge plaintext-key logging GHSA-p9pv / GHSA-g27x (fixed 1.4.0) — only if a Bridge is deployed
+  - (CVE-2025-66623, HIGH, already fixed in your 0.49.1 ✓)
+- Caution: 0.49 → 1.4 is a big operator jump — review Strimzi upgrade notes; Kafka CRs in other
+  namespaces are managed by this operator (e.g. minecolonies-donator-auth runs Kafka 4.1.1 from another
+  repo — out of scope here but affected by the operator upgrade).
+- Verify after: operator pod `1.4.0`; Kafka clusters still reconcile; no CRD breakage.
+
+### S7 · cert-manager — HIGH DNS01 policy bypass at 1.20.2 `[ ]`
+
+- Pin: `core-service/templates/cert-manager.yaml:20` → chart `v1.20.2`; running **v1.20.2**
+- Target: chart **v1.22.0** (OSV: clean)
+- Advisory: **HIGH** GHSA-8rvj-mm4h-c258 — direct ACME Challenge resources can bypass Issuer DNS01
+  solver policy and use ClusterIssuer DNS01 solvers (fixed 1.19.6 / 1.20.3). You run DNS01 solvers
+  (Cloudflare for parchmentmc, Hetzner webhook) — in scope.
+- Verify after: controller/cainjector/webhook pods `v1.22.0`; a test Certificate still issues via DNS01.
+
+### S8 · kube-prometheus-stack — Grafana 12.3.0 carries 3 HIGHs `[ ]`
+
+- Pin: `core-service/templates/prometheus.yaml:20` → chart `80.4.1`; running Grafana **12.3.0**,
+  Prometheus **3.8.0**, Alertmanager **0.29.0**, prometheus-operator **0.87.1**
+- Target: chart **96.13.1** → Grafana **13.4.1**, Prometheus **3.17.0**, Alertmanager **0.35.1**,
+  Thanos **0.42.5** (Thanos 0.40.1/0.42.5 and Alertmanager 0.29.0 are OSV-clean today)
+- Advisories at Grafana 12.3.0:
+  - **HIGH** GHSA-f74p-cwhp-x2wx — Loki datasource `callResource` path traversal (fixed 12.3.7) —
+    you proxy Loki into Grafana via alloy; in scope
+  - **HIGH** GHSA-3w66-95m3-8jxg — pre-auth DoS in public-dashboard query handler (fixed 12.3.7)
+  - **HIGH** GHSA-9g84-39mm-q4p3 — geomap XYZ tile layer bug (fixed 12.4.4)
+  - plus ~40 legacy/low advisories (2024 XSS/leak batch) — all cleared by 13.4.1
+- Prometheus 3.8.0: 2 advisories (web-UI stored XSS; remote-read DoS via crafted snappy) — 3.17.0
+  leaves 1 low.
+- Caution: the `prometheus` app is currently **OutOfSync + Degraded** (see O2) — investigate/resolve
+  that before or during this bump. Chart 80 → 96: diff rendered manifests (values keys may have moved).
+- Verify after: Grafana pod `13.4.1`, app `Synced/Healthy`, dashboards + GitHub OAuth login work.
+
+---
+
+## Phase 2 — Maintenance updates (behind; no open CRITICAL/HIGH at pinned version)
+
+### M1 · Longhorn `[ ]`
+- Pin: `core-service/templates/longhorn.yaml:19` → `1.7.2`; running **1.7.2** (manager/engine/UI)
+- Target: **1.13.1** (latest chart). Go module is OSV-clean at 1.7.2, but it's a 2023 release shipping
+  stale dependency binaries (qemu/SPDK CVEs Longhorn tracks per release: issues for 1.8.2, 1.11.x, 1.14.0).
+- Caution: multi-version jump — plan a staged path (1.7 → … → 1.13), test in staging; backup target
+  (Backblaze S3) and StorageClasses (longhorn-extras) need re-validation.
+
+### M2 · Loki chart `[ ]`
+- Pin: `core-service/templates/loki.yaml:20` → floating `14.*` (resolves to 14.2.1; Loki **3.7.2**, OSV-clean)
+- Target: pin explicitly to **22.8.1** (Loki **3.7.11**). Floating wildcard = uncontrolled drift.
+- Caution: chart 14 → 22 is a big jump — diff rendered manifests (deploymentMode/singleBinary values).
+
+### M3 · k8s-monitoring (alloy) `[ ]`
+- Pin: `core-service/templates/alloy.yaml:20` → `4.1.2`; running alloy **v1.16.1** (OSV-clean) +
+  alloy-operator 1.8.1
+- Target: **4.6.4**. Caution: your custom pipeline stages (log-level drops, journal reader) need a
+  compat check against the new chart.
+
+### M4 · external-dns `[ ]`
+- Pin: `core-service/templates/external-dns.yaml:20,48` → `1.21.1` (both releases); running **0.21.0** (clean)
+- Target: **1.24.0** (clean). Caution: the Hetzner webhook is a third-party image
+  (`ghcr.io/mconfalonieri/external-dns-hetzner-webhook:v0.12.0`) — supply-chain review; also see M9.
+
+### M5 · MetalLB `[ ]`
+- Pin: `core-service/templates/metallb.yaml:18` → `0.16.1`; running **0.16.1** (clean)
+- Target: **0.16.2** (clean). Trivial.
+
+### M6 · Gatekeeper `[ ]`
+- Pin: `core-service/templates/gatekeeper.yaml:19` → `v3.17.0`; running **v3.17.0** (clean)
+- Target: **3.24.0** (clean). Note: this index lists versions without the `v` prefix; the `v`-prefixed
+  revision resolves fine today (verified in cluster) — either form works.
+
+### M7 · Actions Runner Controller `[ ]`
+- Pin: `core-service/templates/arc-runners-controller.yaml` → chart `0.9.3`; running **0.9.3**
+- Target: **0.15.1** (latest, Oct 2026). Chart-only bump (CRDs + controller).
+
+### M8 · NetBird `[ ]`
+- Pin: `core-charts/netbird-extras/values.yaml` → image tag `0.85.1`; running **0.85.1** (clean)
+- Target: **0.86.1** (released 2026-12-28; OSV-clean). Caution: DaemonSet carries `SYS_ADMIN` —
+  review whether it's still needed (see C8).
+
+### M9 · cert-manager-webhook-hetzner `[ ]`
+- Pin: `core-service/templates/cert-manager.yaml:38` → floating `0.*`; running **v0.10.0**
+- Target: check latest and pin explicitly.
+
+### M10 · maven-operator `[ ]`
+- Pin: `core-service/templates/maven-operator.yaml` → floating range `>=0.3.0-0 <1.0.0-0` (ghcr.io/marchermans/charts)
+- Target: pin to the current concrete version. (Own chart — coordinate with its release cadence.)
+
+### M11 · Gateway API CRDs `[ ]`
+- Pin: `core-service/templates/gateway-api.yaml` → `v1.5.1` (experimental channel, CRDs only)
+- Target: check latest release; CRDs only → low risk. Traefik depends on these.
+
+### M12 · Outside this repo (track separately) `[ ]`
+- Rancher **2.11.3** (cattle-system) and RKE2 **v1.32.13** (kube-system) are not managed by
+  core-service — track their advisories elsewhere.
+
+---
+
+## Phase 3 — Config-level hardening (not version bumps)
+
+### C1 · ArgoCD exec surface `[ ]`
+`exec.enabled: true` + RBAC grants `exec` on every app to your account and all three admin groups —
+pod exec is a node-compromise path. Scope the `exec` rules or disable if unused.
+
+### C2 · Traefik allowCrossNamespace `[ ]` (awareness)
+`allowCrossNamespace: true` is needed for the nginx IngressRouteTCP bridge but widens the
+cross-namespace surface several 2026 Traefik GHSAs target (fixed by the S3 bump). Keep, but be aware.
+
+### C3 · Traefik dashboard `[ ]` (awareness)
+Dashboard `insecure: true` on the internal entrypoint (port 9000) — port-forward only; never expose.
+
+### C4 · Grafana log level `[ ]`
+`log.level: debug` can leak secrets into logs — drop to `info`.
+
+### C5 · Grafana simple-json plugin `[ ]`
+`grafana-simple-json-datasource` is deprecated/unmaintained — consider removing.
+
+### C6 · Strimzi watchAnyNamespace `[ ]`
+`watchAnyNamespace: true` broadens operator RBAC — directly relevant to CVE-2026-55225 (S6).
+Review whether all-namespace watching is still needed.
+
+### C7 · Alloy privileged initContainer `[ ]`
+Privileged pod on every node just to raise `fs.inotify.max_user_instances` — consider node-level
+sysctl tuning instead.
+
+### C8 · NetBird SYS_ADMIN `[ ]`
+DaemonSet adds `NET_ADMIN` + `SYS_ADMIN`; `SYS_ADMIN` is very broad — review necessity.
+
+### C9 · Third-party webhook image `[ ]`
+`ghcr.io/mconfalonieri/external-dns-hetzner-webhook` — verify it's maintained and pin by digest
+if possible.
+
+### Fine as-is (verified, no action)
+- ArgoCD `server.insecure: true` — TLS terminated at the ingress; standard pattern
+- ArgoCD `admin.enabled: false` — good
+- OAuth client IDs plaintext / client secrets sealed — good
+- Loki `auth_enabled: false` — internal cluster only
+- Sealed-secrets backup CronJob — fine
+- cert-manager `dns01RecursiveNameservers` 8.8.8.8/1.1.1.1 — fine
+
+---
+
+## Phase 4 — Operational flags (from live cluster, 2026-12-30)
+
+### O1 · sealed-secrets app health Unknown `[~]` — fixed by S1a (pending push)
+### O2 · prometheus app OutOfSync + Degraded `[ ]` — investigate before/during S8
+### O3 · ldtteam, donator-auth, donator-auth-ha, parchment-versioning OutOfSync `[ ]`
+  Leaf apps from external repos (LSAT etc.) — outside this repo; investigate in those repos.
+### O4 · hermans-code-fileshare health Unknown `[ ]` — investigate
+### O5 · Thanos ruler configured but no running pod found `[ ]` — check `thanosRuler.enabled`
+
+---
+
+## Suggested order
+
+S1a → S1b → S5 (small, clean) → S7 → S2 → S3 → S6 → S4 (biggest, test first) → S8 →
+Phase 2 (M1–M12, one at a time) → Phase 3 (config, alongside the S-bumps) → O-flags as discovered.
+
+## Method & sources
+
+- Pins: `core-service/templates/*.yaml`, `core-charts/*/values.yaml` (this repo)
+- Latest versions: upstream helm `index.yaml` per repo (fetched 2026-12-30); arc via GitHub packages
+- Running versions: `kubectl get pods -A` images (cluster `andromeda`, 2026-12-30)
+- Vulnerabilities: OSV API (`api.osv.dev/v1/query`), GitHub advisories API, strimzi.io/security
+- `v`-prefixed `targetRevision`s (gatekeeper, traefik, sealed-secrets, cert-manager) all resolve —
+  verified against the live cluster, not assumed
