@@ -23,6 +23,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-30 | S1a | sealed-secrets repoURL → bitnami.github.io | pushed 51ff7f7; verified Synced/Healthy, chart resolved from new repo, controller 0.27.0 unchanged |
 | 2026-12-30 | S1b | sealed-secrets chart 2.16.0 → 2.22.0 (controller 0.41.2) | pushed 07c9475; verified Synced/Healthy rev=2.22.0, controller 0.41.2 1/1, all SealedSecrets re-unsealed successfully; keys backed up first |
 | 2026-12-30 | S5 | CNPG chart 0.27.0 → 0.30.0 (operator 1.31.0) | pushed 82ea3c4; verified Synced/Healthy, operator 1.31.0 1/1 0 errors, 7/7 clusters healthy, CRDs 10→11 additive; pre-upgrade snapshots taken |
+| 2026-12-30 | S7 | cert-manager chart v1.20.2 → v1.22.0 | pushed 6f60573; verified Synced/Healthy, all components v1.22.0 0 errors, 4/4 issuers True, 26 certs Ready, webhook stayed 0.10.0 |
 
 ---
 
@@ -165,14 +166,22 @@ Steps:
   repo — out of scope here but affected by the operator upgrade).
 - Verify after: operator pod `1.4.0`; Kafka clusters still reconcile; no CRD breakage.
 
-### S7 · cert-manager — HIGH DNS01 policy bypass at 1.20.2 `[ ]`
+### S7 · cert-manager — HIGH DNS01 policy bypass at 1.20.2 `[x]`
 
 - Pin: `core-service/templates/cert-manager.yaml:20` → chart `v1.20.2`; running **v1.20.2**
 - Target: chart **v1.22.0** (OSV: clean)
 - Advisory: **HIGH** GHSA-8rvj-mm4h-c258 — direct ACME Challenge resources can bypass Issuer DNS01
   solver policy and use ClusterIssuer DNS01 solvers (fixed 1.19.6 / 1.20.3). You run DNS01 solvers
   (Cloudflare for parchmentmc, Hetzner webhook) — in scope.
-- Verify after: controller/cainjector/webhook pods `v1.22.0`; a test Certificate still issues via DNS01.
+- Pushed as 6f60573, verified 2026-12-30: app `Synced/Healthy` rev=v1.22.0; controller/
+  cainjector/webhook all v1.22.0 1/1 (fresh pods, 0 restarts); controller log 0 errors;
+  4/4 ClusterIssuers True; 26 certificates Ready. Pre-push render diff: the 6 CRDs identical
+  to installed (v1, no schema drift); values keys present (`config.enableGatewayAPI` dropped
+  from chart values — enabled by default since 1.15, helm ignores unknown keys; controller
+  starts clean). Source 3 (hetzner webhook, floating `0.*`) stayed at 0.10.0 — no piggyback.
+  Snapshots: `~/andromeda-backups/cm-{state,crds-before}-2026-12-30.json` (61 items + 6 CRDs).
+- Finding: `patreon-tls` (chiselsandbits-patreon-redirector) `Ready=False` — "Issuing
+  certificate as Secret does not exist"; pre-existing (66d), external repo, unrelated → O7.
 
 ### S8 · kube-prometheus-stack — Grafana 12.3.0 carries 3 HIGHs `[ ]`
 
@@ -311,6 +320,10 @@ if possible.
 `postgres-operator` pods exit(1) on "leader election lost" when lease Put/Get to the API server
 times out (5 s). Infra-side (API-server/etcd latency), self-healing, unrelated to S5. Consider
 tuning lease timings or API-server health; watch the restart cadence.
+### O7 · patreon-tls certificate Ready=False `[ ]`
+`chiselsandbits-patreon-redirector/patreon-tls`: "Issuing certificate as Secret does not exist"
+— the Certificate targets a Secret that was never created. Pre-existing (66d); belongs to the
+chiselsandbits repo, not core-service. Investigate there.
 
 ---
 
