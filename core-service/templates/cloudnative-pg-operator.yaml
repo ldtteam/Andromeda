@@ -17,7 +17,8 @@ spec:
   sources:
     - repoURL: https://cloudnative-pg.github.io/charts
       chart: cloudnative-pg
-      targetRevision: 0.27.0
+      # S5: chart 0.27.0 -> 0.30.0 (operator 1.28.0 -> 1.31.0; clears GHSA-423p-g724-fr39 CRITICAL metrics-exporter RCE, fixed 1.28.3/1.29.1)
+      targetRevision: 0.30.0
       helm:
         valuesObject:
           monitoring:
