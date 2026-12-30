@@ -27,6 +27,13 @@ spec:
             # discord-redirect-ingress (parchment-maven-proxy) uses configuration-snippet;
             # revisit long-term.
             allowSnippetAnnotations: true
+            # maven.parchmentmc.org regression from S2: controller v1.12.0 lowered the default
+            # annotations-risk-level Critical->High; configuration-snippet is Critical-risk, so the
+            # controller refused to load parchment-maven-proxy/discord-redirect-ingress (served the
+            # default fake cert, unrouted). allow-snippet-annotations alone is NOT sufficient (this
+            # gate is separate). Cluster-wide: any ingress may now use Critical annotations.
+            config:
+              annotations-risk-level: "Critical"
             # Workaround for the ArgoCD 2.13 admission-hook deadlock (kubernetes/ingress-nginx#14004,
             # argoproj/argo-cd#6880): the admission jobs complete and are deleted (HookSucceeded)
             # before ArgoCD registers completion, hanging the sync forever. Upstream fix ships with
