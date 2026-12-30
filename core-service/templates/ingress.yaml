@@ -15,11 +15,18 @@ spec:
       - CreateNamespace=true
   sources:
     - repoURL: https://kubernetes.github.io/ingress-nginx
-      targetRevision: 4.7.0
+      # S2: chart 4.7.0 -> 4.15.1 (controller 1.8.0 -> 1.15.1; clears GHSA-mgvx-rpfc-9mpv
+      # CRITICAL admission RCE + annotation-injection command-execution family, CVE-2025-1974 class)
+      targetRevision: 4.15.1
       chart: ingress-nginx
       helm:
         valuesObject:
           controller:
+            # S2: keep live behavior — 4.15.1 flips this default to false (upstream issue
+            # #11084: controller default disabled; an upgrade would drop snippet annotations).
+            # discord-redirect-ingress (parchment-maven-proxy) uses configuration-snippet;
+            # revisit long-term.
+            allowSnippetAnnotations: true
             resources:
               requests:
                 cpu: 400m
