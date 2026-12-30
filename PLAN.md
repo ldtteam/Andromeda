@@ -22,6 +22,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 |---|---|---|---|
 | 2026-12-30 | S1a | sealed-secrets repoURL → bitnami.github.io | pushed 51ff7f7; verified Synced/Healthy, chart resolved from new repo, controller 0.27.0 unchanged |
 | 2026-12-30 | S1b | sealed-secrets chart 2.16.0 → 2.22.0 (controller 0.41.2) | pushed 07c9475; verified Synced/Healthy rev=2.22.0, controller 0.41.2 1/1, all SealedSecrets re-unsealed successfully; keys backed up first |
+| 2026-12-30 | S5 | CNPG chart 0.27.0 → 0.30.0 (operator 1.31.0) | pushed 82ea3c4; verified Synced/Healthy, operator 1.31.0 1/1 0 errors, 7/7 clusters healthy, CRDs 10→11 additive; pre-upgrade snapshots taken |
 
 ---
 
@@ -123,14 +124,26 @@ Steps:
   configs.params) may have moved. `exec.enabled: true` + broad exec RBAC is a separate hardening item (C1).
 - Verify after: server pod `v3.6.7`; all child Applications still Synced; SSO login works; RBAC intact.
 
-### S5 · CloudNativePG — CRITICAL metrics-exporter RCE at 1.28.0 `[ ]`
+### S5 · CloudNativePG — CRITICAL metrics-exporter RCE at 1.28.0 `[x]`
 
 - Pin: `core-service/templates/cloudnative-pg-operator.yaml:20` → chart `0.27.0`; running **1.28.0**
 - Target: chart **0.30.0** → **1.31.0** (OSV: clean)
 - Advisory: **CRITICAL** GHSA-423p-g724-fr39 — metrics exporter allows privilege escalation to
   PostgreSQL superuser and OS RCE (fixed 1.28.3 / 1.29.1). You run
   `monitoring.podMonitorEnabled: true`, so the exporter is deployed.
-- Verify after: operator pod `1.31.0`; clusters still healthy; PodMonitor still scraping.
+- Pushed as 82ea3c4, verified 2026-12-30: app `Synced/Healthy` rev=0.30.0; operator pod 1.31.0
+  1/1 (0 restarts, 0 log errors); all 10 installed CRDs preserved + `databaseroles` added
+  (11 total, v1 served+storage — rendered chart diffed against the cluster *before* push);
+  all 7 CNPG clusters in `minecolonies-donator-auth` healthy (3/3, incl. wolverine); PodMonitor
+  present. Pre-upgrade snapshots: CRDs + cluster CRs →
+  `~/andromeda-backups/cnpg-crds-before-2026-12-30.json` / `cnpg-clusters-2026-12-30.yaml`
+  (chmod 600).
+- Notes: (a) brief `OutOfSync/Missing` window (~2–3 min) during rollout = CRD apply + ArgoCD
+  status settle; settled clean. (b) Source 2 (`artifacts.git` @ HEAD) drifts with upstream, but
+  its `kustomization` pins the 6 enabled catalogs — bullseye catalogs are staged upstream, not
+  enabled; app stays Synced. (c) Operator restarts (384/219d) root-caused: API-server lease
+  renewal timeouts → "leader election lost" → exit(1) by design; infra-side, pre-existing,
+  unrelated to this bump — tracked as O6.
 
 ### S6 · Strimzi — HIGH mTLS CA-chain flaw + cross-namespace advisories at 0.49.1 `[ ]`
 
@@ -294,6 +307,10 @@ if possible.
   Leaf apps from external repos (LSAT etc.) — outside this repo; investigate in those repos.
 ### O4 · hermans-code-fileshare health Unknown `[ ]` — investigate
 ### O5 · Thanos ruler configured but no running pod found `[ ]` — check `thanosRuler.enabled`
+### O6 · CNPG operator restarts (384 in 219d) — API-server lease timeouts `[ ]`
+`postgres-operator` pods exit(1) on "leader election lost" when lease Put/Get to the API server
+times out (5 s). Infra-side (API-server/etcd latency), self-healing, unrelated to S5. Consider
+tuning lease timings or API-server health; watch the restart cadence.
 
 ---
 
