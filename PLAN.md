@@ -26,6 +26,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-30 | S7 | cert-manager chart v1.20.2 → v1.22.0 | pushed 6f60573; verified Synced/Healthy, all components v1.22.0 0 errors, 4/4 issuers True, 26 certs Ready, webhook stayed 0.10.0 |
 | 2026-12-30 | S2 | ingress-nginx chart 4.7.0 → 4.15.1 (controller 1.15.1) + hook-Skip workaround | pushed f99acd5 + 77b11d6; verified Synced/Healthy rev=4.15.1, 4/4 pods v1.15.1 one per zone, allow-snippet kept, 22 ingresses intact, webhook active, Grafana 302 end-to-end |
 | 2026-12-30 | S3 | traefik chart v40.2.0 → 43.4.0 (controller v3.7.1 → v3.8.3) | pushed c2325aea8; verified Synced/Healthy rev=43.4.0, 3/3 pods v3.8.3 0-restart on 3 zones, Gateway Accepted/Programmed, public LB answers, Services+IngressRoutes intact; surfaced Gateway-API v1.5.1 < v1.7.0 gap (O8 → M11) |
+| 2026-12-30 | S2-followup | maven.parchmentmc.org restored (S2 regression): annotations-risk-level=Critical + selfHeal on ingress app | pushed c51de7a + 4d3e6a8; verified 0 snippet-rejection errors (90s, 4 pods), both server_name blocks live in nginx config (was 0 refs), real Let's Encrypt cert served (was Fake Cert), request forwards HTTP 302 |
 
 ---
 
@@ -110,6 +111,21 @@ Steps:
     old pods terminated sequentially (maxUnavailable=1 — `4ft7v` then `lrlxh` each freed their zone for
     the next v1.15.1 pod). First real controller rollout since install (4.7.0 started from zero pods).
     **Expect the same slow drain on future controller bumps — let it drain; don't force-delete pods.**
+  - **(d) maven.parchmentmc.org outage — S2 regression, FIXED 2026-12-30.** After S2 the controller
+    v1.15.1 refused to load `parchment-maven-proxy/discord-redirect-ingress` (hosts
+    maven.parchmentmc.net/.org): `invalid ingress configuration — annotation group ConfigurationSnippet
+    contains risky annotation`. nginx then served its default "Fake Certificate" and did not route.
+    Root cause: controller v1.12.0 lowered the default `annotations-risk-level` Critical→High, and
+    `configuration-snippet` is Critical-risk → rejected. Note (a)'s `allow-snippet-annotations: true`
+    is necessary but NOT sufficient — the risk-level gate is separate. Fix (pushed + verified):
+    `c51de7af35` adds `controller.config.annotations-risk-level: "Critical"`; `4d3e6a88c2` adds
+    `selfHeal: true` to the ingress Application — without it ArgoCD skipped the auto-sync ("selfHeal
+    disabled and sync caused by object update": the app-of-apps parent edits valuesObject in place,
+    chart revision unchanged → treated as object-update drift, never applied). Verified: 0 rejection
+    errors (90s, all 4 pods); live nginx config has both server_name blocks (was 0 refs); external
+    probe serves the real Let's Encrypt maven-tls cert (CN=maven.parchmentmc.net); request forwards
+    (HTTP 302, clean TLS handshake). Standing effect: the ingress app now self-heals (manual edits to
+    its resources auto-revert).
 
 ### S3 · Traefik — 45 advisories at 3.7.1, incl. 2 CRITICAL auth bypasses `[x]`
 
