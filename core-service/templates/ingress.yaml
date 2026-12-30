@@ -10,7 +10,13 @@ spec:
     namespace: ingress-nginx
   syncPolicy:
     automated:
+      # selfHeal: the app-of-apps parent (core-service) updates this Application's valuesObject
+      # in place while the chart source revision stays put, which ArgoCD otherwise classifies as
+      # "object-update drift" and skips auto-sync ("selfHeal disabled and sync caused by object
+      # update"). Enabling selfHeal makes valuesObject-only changes (e.g. annotations-risk-level)
+      # actually reconcile onto the cluster.
       prune: true
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
   sources:
