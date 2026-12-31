@@ -32,6 +32,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-31 | S6-chart | auth chart kafka-cluster.yaml → Strimzi 1.4.0 CRD schema (drop CR replicas/storage + knpool clusterRef) | pushed 6c460e8 (ldtteam/authentication) → v0.5.310 published 16:18:49Z; render dry-run "unchanged" vs live CRDs; donator-auth-ha Synced/Healthy rev=0.5.310 |
 | 2026-12-31 | S6-escape | Kafka clean rebuild 4.3.2 (stale clusterId volumes) + PVC prune-guard annotations | 3/3 brokers Ready=True 4.3-IV0 0-restart; services/entity-operator healthy; auth service reconnected; PVC annotations survive operator reconciles |
 | 2026-12-31 | S8 | kube-prometheus-stack 80.4.1 → 96.13.1 | pushed e3a0031; Synced/Healthy; Grafana 13.4.1 (health + OAuth 302 live), Prometheus 3.17.0, Alertmanager 0.35.1; O2 grafana RWO deadlock fixed via pod handoff; found: prometheus storageSpec key never applied (emptyDir) + thanosRuler never enabled (=O5 root cause) |
+| 2026-12-31 | S4 | ArgoCD chart 7.7.1 → 10.20.15 (v2.13.0 → v3.6.7; Dex 2.46.1, redis-ha 8.6.4, haproxy 3.3.10) | pushed 2e8cb18; Synced/Healthy, all components v3.6.7, 22 advisories cleared (2 CRITICAL incl. live GHSA-786q), tracking=annotation (O9 PVC-prune class fixed), single-redis orphan deleted; haproxy immutable-selector delete+recreate incident resolved (redis restored, ArgoCD adopted); donator-auth/ldtteam-firefly absence = external migration (not fallout); SSO/logs/admin-RBAC manual checks pending |
 
 ---
 
@@ -183,7 +184,7 @@ Steps:
     was already enabled in 40.2.0), but pre-upgrade pod logs were not captured, so 3.7.1's state is
     unconfirmed. Fix = **M11** (Gateway API CRDs v1.5.1 → v1.7.1). Do **not** revert S3 for this.
 
-### S4 · ArgoCD — 22 advisories at 2.13.0, incl. 2 CRITICAL; only 3.x clears them `[~]`
+### S4 · ArgoCD — 22 advisories at 2.13.0, incl. 2 CRITICAL; only 3.x clears them `[x]`
 
 - Pin: `core-service/templates/argocd.yaml:19` → chart `7.7.1`; running **v2.13.0**
   (+ Dex 2.41.1, redis-ha 7.0.11/7.2.4, haproxy 2.9.4)
@@ -240,6 +241,29 @@ Steps:
   all child apps Synced, tracking-id annotations appear, SSO + logs + admin RBAC intact,
   GHSA-786q closed) → rollback = git revert (manual `helm template` 7.7.1 + `kubectl apply -n argocd`
   if the broken ArgoCD can't sync the revert).
+- **Landed 2026-12-31, commit `2e8cb18` (pushed). Verified in-place:** app `Synced`/`Healthy`; all
+  components `quay.io/argoproj/argocd:v3.6.7` (server ×3, application-controller, repo-server ×3,
+  applicationset, notifications); Dex `v2.46.1` (GO-2024-2476 closed); redis-ha `8.6.4-alpine`
+  (≥ 7.2.10 → CVE-2025-49844/-46817/-46818/-32023 closed); haproxy `3.3.10-alpine`. Tracking-id
+  annotations present on all core workloads → annotation-based tracking live (O9 PVC-prune class
+  structurally fixed; strimzi app still tracks its operator — no orphaning). Untracked single-redis
+  orphan (`argocd-redis` 7.0.11 deploy+svc, Helm chart 5.34.6 leftover, zero references) deleted.
+  All 22 advisories cleared incl. the live GHSA-786q exposure. Pre-existing non-Synced unchanged:
+  fileshare Unknown (O4), ldtteam + parchment-versioning OutOfSync (O3).
+- **Incident (resolved mid-rollout):** chart 10.20.15's redis-ha subchart adds `component: haproxy`
+  to the haproxy Deployment's immutable selector → ArgoCD stuck patch-looping (`spec.selector:
+  Invalid value … field is immutable`). Fix = delete + recreate haproxy; the manual recreate (chart
+  render, real release `argocd`) briefly dropped redis (repo-server render DeadlineExceeded), then
+  the controller recovered and **adopted** haproxy (added its tracking annotation) → `Synced`.
+- **Side finding — NOT upgrade fallout:** `donator-auth` + `ldtteam-firefly` Application CRs are
+  absent (namespaces empty). External migration: `donator-auth-ha` (Strimzi Kafka `auth-comms`
+  4.3.2, rebuilt in S6) is Synced/Healthy in `minecolonies-donator-auth`; the ldtteam app-of-apps
+  OutOfSync is pre-existing (O3). This commit touched only `argocd.yaml`; the argocd app does not
+  manage ldtteam's child Applications, so it cannot have pruned them.
+- **Manual confirmations still open:** SSO login (Dex subject `federated_claims.user_id`), logs
+  RBAC, admin sub-resource delete/update (RBAC-default decision — contingency ready). S4 landing
+  also unblocks removing S2's temporary `hook: Skip` workaround (note (b)): the ArgoCD 2.13
+  admission-hook deadlock root-cause fix ships in 3.x.
 
 ### S5 · CloudNativePG — CRITICAL metrics-exporter RCE at 1.28.0 `[x]`
 
