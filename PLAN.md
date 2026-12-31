@@ -31,6 +31,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-31 | S6-S3 | strimzi operator 1.0.1 → 1.4.0 (targetRevision) | pushed be78c42; verified Synced/Healthy rev=1.4.0, operator 2/2 pods 1.4.0 0-restart; CRDs intact (4 briefly OOS post-apply — normalization drift, self-resolved, no churn) |
 | 2026-12-31 | S6-chart | auth chart kafka-cluster.yaml → Strimzi 1.4.0 CRD schema (drop CR replicas/storage + knpool clusterRef) | pushed 6c460e8 (ldtteam/authentication) → v0.5.310 published 16:18:49Z; render dry-run "unchanged" vs live CRDs; donator-auth-ha Synced/Healthy rev=0.5.310 |
 | 2026-12-31 | S6-escape | Kafka clean rebuild 4.3.2 (stale clusterId volumes) + PVC prune-guard annotations | 3/3 brokers Ready=True 4.3-IV0 0-restart; services/entity-operator healthy; auth service reconnected; PVC annotations survive operator reconciles |
+| 2026-12-31 | S8 | kube-prometheus-stack 80.4.1 → 96.13.1 | pushed e3a0031; Synced/Healthy; Grafana 13.4.1 (health + OAuth 302 live), Prometheus 3.17.0, Alertmanager 0.35.1; O2 grafana RWO deadlock fixed via pod handoff; found: prometheus storageSpec key never applied (emptyDir) + thanosRuler never enabled (=O5 root cause) |
 
 ---
 
@@ -300,10 +301,10 @@ Steps:
 - Finding: `patreon-tls` (chiselsandbits-patreon-redirector) `Ready=False` — "Issuing
   certificate as Secret does not exist"; pre-existing (66d), external repo, unrelated → O7.
 
-### S8 · kube-prometheus-stack — Grafana 12.3.0 carries 3 HIGHs `[ ]`
+### S8 · kube-prometheus-stack — Grafana 12.3.0 carries 3 HIGHs `[x]`
 
-- Pin: `core-service/templates/prometheus.yaml:20` → chart `80.4.1`; running Grafana **12.3.0**,
-  Prometheus **3.8.0**, Alertmanager **0.29.0**, prometheus-operator **0.87.1**
+- Pin: `core-service/templates/prometheus.yaml:20` → chart `96.13.1`; running Grafana **13.4.1**,
+  Prometheus **3.17.0**, Alertmanager **0.35.1**, k8s-sidecar 2.20.1
 - Target: chart **96.13.1** → Grafana **13.4.1**, Prometheus **3.17.0**, Alertmanager **0.35.1**,
   Thanos **0.42.5** (Thanos 0.40.1/0.42.5 and Alertmanager 0.29.0 are OSV-clean today)
 - Advisories at Grafana 12.3.0:
@@ -314,9 +315,29 @@ Steps:
   - plus ~40 legacy/low advisories (2024 XSS/leak batch) — all cleared by 13.4.1
 - Prometheus 3.8.0: 2 advisories (web-UI stored XSS; remote-read DoS via crafted snappy) — 3.17.0
   leaves 1 low.
-- Caution: the `prometheus` app is currently **OutOfSync + Degraded** (see O2) — investigate/resolve
-  that before or during this bump. Chart 80 → 96: diff rendered manifests (values keys may have moved).
-- Verify after: Grafana pod `13.4.1`, app `Synced/Healthy`, dashboards + GitHub OAuth login work.
+- **Done 2026-12-31**: pushed e3a0031; app Synced/Healthy rev=[96.13.1, e3a0031]. Verified:
+  Grafana `13.4.1-distroless` 3/3 (`/api/health`: database ok, version 13.4.1); GitHub OAuth live
+  (`/login/github` → 302 github.com, client_id Ov23liCjjnStcO8EzdfP); Alertmanager
+  `v0.35.1-distroless`; Prometheus `v3.17.0-distroless`; sidecar k8s-sidecar 2.20.1 (dashboards).
+  Render pre-checked with the app's valuesObject (all keys intact). Chart 97.3.1 also exists
+  (published after the 2026-12-30 research) — stuck with 96.13.1 per plan.
+- **O2 resolved during the bump** — the grafana rollout deadlocks on its RWO PVC (3Gi longhorn):
+  the surge pod lands on a different node than the volume-holding pod → `Multi-Attach error` →
+  permanent Init hang (signature: `Init:0/1`, no Container ID, no image events). Fix: delete the
+  pod holding the volume — the attach controller's event-driven retry hands it to the waiting pod
+  before the old RS recreates its replacement (needed twice: the first delete let the old-RS
+  replacement win the race). This deployment has churned 42 generations / 13 ReplicaSets — every
+  grafana rollout that surges cross-node deadlocks this way; the pod-handoff delete is the
+  standing fix.
+- **Pre-existing findings (not S8 regressions)**:
+  - Prometheus storage was **never applied**: valuesObject uses
+    `prometheusSpec.storage.volumeClaimTemplate` but the chart key is `storageSpec` (documented
+    identically in 80.x and 96.x) → silently dropped → prometheus runs on **emptyDir** (no
+    persistence, 2y49d; its CR has no spec.storage). One-word fix, but it restarts prometheus and
+    loses the current TSDB — user decision.
+  - Thanos ruler is **dead config**: valuesObject sets `thanosRulerSpec` but never
+    `thanosRuler.enabled: true` → ruler never deployed → **root cause of O5**. Enabling it adds a
+    component + its own PVC — user decision.
 
 ---
 
@@ -438,7 +459,11 @@ if possible.
 ## Phase 4 — Operational flags (from live cluster, 2026-12-30)
 
 ### O1 · sealed-secrets app health Unknown `[x]` — fixed by S1a (51ff7f7, verified Synced/Healthy)
-### O2 · prometheus app OutOfSync + Degraded `[ ]` — investigate before/during S8
+### O2 · prometheus app OutOfSync + Degraded `[x]` — resolved 2026-12-31 (during S8)
+Root cause: grafana rollout deadlock on the RWO data PVC (surge pod on a different node →
+Multi-Attach → permanent Init hang), triggered by the be78c42 push re-syncing the app (its
+extras git source = Andromeda HEAD). Fixed with the pod-handoff delete (see S8). App
+Synced/Healthy on 96.13.1. Note: the prometheus app re-syncs on **every** Andromeda push.
 ### O3 · ldtteam, donator-auth, donator-auth-ha, parchment-versioning OutOfSync `[ ]`
   Leaf apps from external repos (LSAT etc.) — outside this repo; investigate in those repos.
   **donator-auth-ha resolved 2026-12-31**: its permanent OutOfSync root-caused to Strimzi 1.4.0
@@ -446,7 +471,9 @@ if possible.
   plus PVC label-propagation pruning (see S6/O9). Fixed via chart v0.5.310 + PVC annotations; app
   Synced/Healthy. Remaining: ldtteam, donator-auth, parchment-versioning (still open, external).
 ### O4 · hermans-code-fileshare health Unknown `[ ]` — investigate
-### O5 · Thanos ruler configured but no running pod found `[ ]` — check `thanosRuler.enabled`
+### O5 · Thanos ruler configured but no running pod found `[ ]` — root-caused 2026-12-31
+`thanosRuler.enabled` is never set in the app valuesObject (only `thanosRulerSpec` storage) →
+the ruler was never deployed. Enabling = new component + its own PVC — user decision (S8 findings).
 ### O6 · CNPG operator restarts (384 in 219d) — API-server lease timeouts `[ ]`
 `postgres-operator` pods exit(1) on "leader election lost" when lease Put/Get to the API server
 times out (5 s). Infra-side (API-server/etcd latency), self-healing, unrelated to S5. Consider
