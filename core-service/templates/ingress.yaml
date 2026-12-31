@@ -40,13 +40,6 @@ spec:
             # gate is separate). Cluster-wide: any ingress may now use Critical annotations.
             config:
               annotations-risk-level: "Critical"
-            # Workaround for the ArgoCD 2.13 admission-hook deadlock (kubernetes/ingress-nginx#14004,
-            # argoproj/argo-cd#6880): the admission jobs complete and are deleted (HookSucceeded)
-            # before ArgoCD registers completion, hanging the sync forever. Upstream fix ships with
-            # ArgoCD 3.0 — remove this block once S4 (ArgoCD 3.6.7) lands.
-            admissionWebhooks:
-              annotations:
-                argocd.argoproj.io/hook: Skip
             resources:
               requests:
                 cpu: 400m
