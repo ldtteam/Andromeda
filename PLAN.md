@@ -33,6 +33,7 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-31 | S6-escape | Kafka clean rebuild 4.3.2 (stale clusterId volumes) + PVC prune-guard annotations | 3/3 brokers Ready=True 4.3-IV0 0-restart; services/entity-operator healthy; auth service reconnected; PVC annotations survive operator reconciles |
 | 2026-12-31 | S8 | kube-prometheus-stack 80.4.1 → 96.13.1 | pushed e3a0031; Synced/Healthy; Grafana 13.4.1 (health + OAuth 302 live), Prometheus 3.17.0, Alertmanager 0.35.1; O2 grafana RWO deadlock fixed via pod handoff; found: prometheus storageSpec key never applied (emptyDir) + thanosRuler never enabled (=O5 root cause) |
 | 2026-12-31 | S4 | ArgoCD chart 7.7.1 → 10.20.15 (v2.13.0 → v3.6.7; Dex 2.46.1, redis-ha 8.6.4, haproxy 3.3.10) | pushed 2e8cb18; Synced/Healthy, all components v3.6.7, 22 advisories cleared (2 CRITICAL incl. live GHSA-786q), tracking=annotation (O9 PVC-prune class fixed), single-redis orphan deleted; haproxy immutable-selector delete+recreate incident resolved (redis restored, ArgoCD adopted); donator-auth/ldtteam-firefly absence = external migration (not fallout); SSO/logs/admin-RBAC manual checks pending |
+| 2026-12-31 | S2-followup | Remove ArgoCD hook-Skip admission workaround (unblocked by S4/3.6.7) | pushed 4303f40; ingress app re-synced — admission-create/patch PreSync hooks ran clean (23 s, no deadlock); webhook+cert unchanged (valid to 2123); user granted manual confirmations (SSO/logs/admin-RBAC all work on 3.6.7) |
 
 ---
 
@@ -109,7 +110,10 @@ Steps:
     `controller.admissionWebhooks.annotations: argocd.argoproj.io/hook: Skip` → ArgoCD skips the hook
     jobs; webhook config + cert stay (cert valid to 2123-05-07). Chosen over disabling
     `admissionWebhooks` (loses the validation guardrail) or reverting (leaves the CRITICAL unpatched).
-    **Remove this block after S4 (ArgoCD 3.6.7 ≥ 3.0) lands the root-cause fix.**
+    **Removed 2026-12-31 (commit `4303f40`) once S4/ArgoCD 3.6.7 landed the root-cause fix.** The
+    ingress app re-synced and ran the `admission-create`/`admission-patch` PreSync hooks for real —
+    completed in 23 s with no deadlock (the 2.13 hang is gone); webhook config + cert unchanged
+    (valid to 2123-05-07), controller 4/4, app Synced/Healthy.
   - **(c) Per-zone anti-affinity rollout drain.** Controller podAntiAffinity is `required` per zone →
     max 1 controller pod/zone; 4 zones × 2 ingress-labeled nodes → ceiling of 4 (= HPA max). During
     the rollout, surge pods couldn't schedule while old v1.8.0 pods held their zones
@@ -260,10 +264,10 @@ Steps:
   4.3.2, rebuilt in S6) is Synced/Healthy in `minecolonies-donator-auth`; the ldtteam app-of-apps
   OutOfSync is pre-existing (O3). This commit touched only `argocd.yaml`; the argocd app does not
   manage ldtteam's child Applications, so it cannot have pruned them.
-- **Manual confirmations still open:** SSO login (Dex subject `federated_claims.user_id`), logs
-  RBAC, admin sub-resource delete/update (RBAC-default decision — contingency ready). S4 landing
-  also unblocks removing S2's temporary `hook: Skip` workaround (note (b)): the ArgoCD 2.13
-  admission-hook deadlock root-cause fix ships in 3.x.
+- **Manual confirmations GRANTED 2026-12-31:** user logged in via SSO (Dex) and completed all
+  needed admin operations — SSO, logs RBAC, and admin sub-resource delete/update all work on
+  3.6.7 (RBAC-default decision holds; contingency not needed). S2's `hook: Skip` workaround is
+  accordingly **removed** (commit `4303f40`, note (b)): the admission hooks ran cleanly on 3.6.7.
 
 ### S5 · CloudNativePG — CRITICAL metrics-exporter RCE at 1.28.0 `[x]`
 
