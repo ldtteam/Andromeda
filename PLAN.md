@@ -183,7 +183,7 @@ Steps:
     was already enabled in 40.2.0), but pre-upgrade pod logs were not captured, so 3.7.1's state is
     unconfirmed. Fix = **M11** (Gateway API CRDs v1.5.1 → v1.7.1). Do **not** revert S3 for this.
 
-### S4 · ArgoCD — 22 advisories at 2.13.0, incl. 2 CRITICAL; only 3.x clears them `[ ]`
+### S4 · ArgoCD — 22 advisories at 2.13.0, incl. 2 CRITICAL; only 3.x clears them `[~]`
 
 - Pin: `core-service/templates/argocd.yaml:19` → chart `7.7.1`; running **v2.13.0**
   (+ Dex 2.41.1, redis-ha 7.0.11/7.2.4, haproxy 2.9.4)
@@ -207,9 +207,39 @@ Steps:
   - Dex 2.41.1: GO-2024-2476 (serves deprecated TLS 1.0/1.1 + insecure ciphers)
   - redis-ha 7.2.4/7.0.11: predate Oct-2025 Lua RCE fixes (CVE-2025-49844 / -46817 / -46818) and
     CVE-2025-32023 (fixed 7.2.10) — verify subchart versions after the bump
-- Caution: 2.x → 3.x major jump. Test in a staging project first; chart values keys (redis-ha, rbac,
-  configs.params) may have moved. `exec.enabled: true` + broad exec RBAC is a separate hardening item (C1).
-- Verify after: server pod `v3.6.7`; all child Applications still Synced; SSO login works; RBAC intact.
+- **Mapped 2026-12-31 (docs-checked). Decisions: RBAC = 3.0 default (no inheritance flag);
+  tracking = annotation (default).** In-place on Andromeda — no staging exists (prod cluster;
+  the "test in staging" caution is unfulfillable), so backup+rollback instead. Pre-upgrade backup
+  taken: `~/andromeda-backups/argocd-s4-pre-20261231-191413/` (128 Applications, 6 AppProjects,
+  secrets/configmaps/workloads, sha256sums, chmod 700).
+- Doc findings (2.13→2.14 + 2.14→3.0 upgrade guides + RBAC docs) assessed against this install:
+  - Tracking `resourceTrackingMethod` unset → annotation default lands → **structurally fixes the
+    O9 PVC-prune class** (Strimzi label propagation no longer grants tree membership). No external
+    `instance`-label dependency in the repo. Orphan edge-case on first sync: verify + explicit sync.
+  - RBAC: policy.csv grants `applications, *` (bare `*` action, NOT bare `update`/`delete`), so the
+    fine-grained inheritance change (which targets bare `update`/`delete`) likely does NOT affect us.
+    Chose 3.0 default (no flag). Verify admin sub-resource ops post-upgrade; contingency: add
+    `update/*` grants or set `server.rbac.disableApplicationFineGrainedRBACInheritance: "false"`.
+  - Logs RBAC enforced by default: policy.csv already grants explicit `logs, *` to every actor → covered.
+  - Dex RBAC subject `sub` → `federated_claims.user_id`: we use email + group subjects (match the
+    new scheme) → verify SSO login post-upgrade.
+  - No legacy repo config in argocd-cm (`[, , ]`); repos already Secrets. Zero ApplicationSets.
+    No ApplyOutOfSyncOnly apps. No CRDs w/ deprecated `preserveUnknownFields`. No notification
+    templates → health-persist flag not needed. No `null` values in valuesObject (Helm 3.17 safe).
+- Extra findings: `applicationSet.replicaCount` is a dead key in BOTH 7.7.1 and 10.20.15 (silent
+  drop; appset ran 1 replica all along) → removed (valid key is `applicationSet.replicas`; zero
+  appsets → no HA need). Single `argocd-redis` 7.0.11 is dead weight (components use redis-ha
+  haproxy `:6379`) → upgrade prunes it; verify redis-ha ≥ 7.2.10 (CVE-2025-49844/-46817/-46818,
+  CVE-2025-32023) + Dex GO-2024-2476 fix. Pre-existing non-Synced (NOT upgrade fallout): fileshare
+  Unknown (O4), ldtteam + parchment-versioning OutOfSync (O3). `exec.enabled` + broad exec RBAC
+  remains separate hardening (C1).
+- Changes (one commit, `core-service/templates/argocd.yaml`): `targetRevision` 7.7.1 → 10.20.15;
+  removed dead `applicationSet` block. No RBAC flag added; tracking left unset (= annotation).
+- Execute: backup (done) → pre-push render check → commit+push → old 2.13 controller applies the
+  3.6.7 manifests → components roll → verify (images v3.6.7, redis-ha ≥ 7.2.10, single redis gone,
+  all child apps Synced, tracking-id annotations appear, SSO + logs + admin RBAC intact,
+  GHSA-786q closed) → rollback = git revert (manual `helm template` 7.7.1 + `kubectl apply -n argocd`
+  if the broken ArgoCD can't sync the revert).
 
 ### S5 · CloudNativePG — CRITICAL metrics-exporter RCE at 1.28.0 `[x]`
 
