@@ -2,7 +2,7 @@
 
 Living document. **One change at a time**: apply → verify in cluster → commit/push → mark done here.
 
-Last updated: 2026-12-30.
+Last updated: 2026-12-31.
 
 ## Status legend
 
@@ -28,6 +28,9 @@ running in the cluster (`kubectl get pods -A`); vulnerabilities from OSV (api.os
 | 2026-12-30 | S3 | traefik chart v40.2.0 → 43.4.0 (controller v3.7.1 → v3.8.3) | pushed c2325aea8; verified Synced/Healthy rev=43.4.0, 3/3 pods v3.8.3 0-restart on 3 zones, Gateway Accepted/Programmed, public LB answers, Services+IngressRoutes intact; surfaced Gateway-API v1.5.1 < v1.7.0 gap (O8 → M11) |
 | 2026-12-30 | S2-followup | maven.parchmentmc.org restored (S2 regression): annotations-risk-level=Critical + selfHeal on ingress app | pushed c51de7a + 4d3e6a8; verified 0 snippet-rejection errors (90s, 4 pods), both server_name blocks live in nginx config (was 0 refs), real Let's Encrypt cert served (was Fake Cert), request forwards HTTP 302 |
 | 2026-12-30 | M11 | Gateway API CRDs v1.5.1 → v1.7.1 (experimental channel, CRDs+VAPs) | pushed 1295fa8; app Synced/Healthy; tcproutes/tlsroutes/udproutes now serve v1 → traefik O8 watch errors cleared (0 in 3 min, 3/3 pods, no restart); Gateway still Programmed |
+| 2026-12-31 | S6-S3 | strimzi operator 1.0.1 → 1.4.0 (targetRevision) | pushed be78c42; verified Synced/Healthy rev=1.4.0, operator 2/2 pods 1.4.0 0-restart; CRDs intact (4 briefly OOS post-apply — normalization drift, self-resolved, no churn) |
+| 2026-12-31 | S6-chart | auth chart kafka-cluster.yaml → Strimzi 1.4.0 CRD schema (drop CR replicas/storage + knpool clusterRef) | pushed 6c460e8 (ldtteam/authentication) → v0.5.310 published 16:18:49Z; render dry-run "unchanged" vs live CRDs; donator-auth-ha Synced/Healthy rev=0.5.310 |
+| 2026-12-31 | S6-escape | Kafka clean rebuild 4.3.2 (stale clusterId volumes) + PVC prune-guard annotations | 3/3 brokers Ready=True 4.3-IV0 0-restart; services/entity-operator healthy; auth service reconnected; PVC annotations survive operator reconciles |
 
 ---
 
@@ -228,11 +231,12 @@ Steps:
   renewal timeouts → "leader election lost" → exit(1) by design; infra-side, pre-existing,
   unrelated to this bump — tracked as O6.
 
-### S6 · Strimzi — HIGH mTLS CA-chain flaw + cross-namespace advisories at 0.49.1 `[ ]`
+### S6 · Strimzi — HIGH mTLS CA-chain flaw + cross-namespace advisories at 0.49.1 `[x]`
 
-- Pin: `core-service/templates/strimzi.yaml:20` → chart `0.49.1`; running operator **0.49.1**
+- Pin: `core-service/templates/strimzi.yaml` → chart `1.4.0`; running operator **1.4.0** (2/2 pods)
   with `watchAnyNamespace: true`
-- Target: chart **1.4.0** (Strimzi's own security page confirms 1.4.0 clears everything below)
+- Broker: **Kafka 4.3.2**, pinned in the auth chart (`kafka.version`); CR `Ready=True`,
+  `kafkaVersion=4.3.2`, `kafkaMetadataVersion=4.3-IV0`, 3/3 brokers + entity-operator, 0 restarts
 - Advisories affecting 0.49.1:
   - **HIGH** CVE-2026-27134 — all CAs of a multi-CA chain trusted for mTLS auth (≥0.49.0; fixed 0.50.1/0.51.0)
   - **MODERATE** CVE-2026-27133 — same CA-chain issue in Connect/MirrorMaker2 targets (≥0.47.0; fixed 0.50.1)
@@ -243,10 +247,41 @@ Steps:
   - **MODERATE** GHSA-mh47-7843-39r6 — Cruise Control secret contents in error messages (≥1.0.0; fixed 1.4.0)
   - HTTP Bridge plaintext-key logging GHSA-p9pv / GHSA-g27x (fixed 1.4.0) — only if a Bridge is deployed
   - (CVE-2025-66623, HIGH, already fixed in your 0.49.1 ✓)
-- Caution: 0.49 → 1.4 is a big operator jump — review Strimzi upgrade notes; Kafka CRs in other
-  namespaces are managed by this operator (e.g. minecolonies-donator-auth runs Kafka 4.1.1 from another
-  repo — out of scope here but affected by the operator upgrade).
-- Verify after: operator pod `1.4.0`; Kafka clusters still reconcile; no CRD breakage.
+- **Done 2026-12-31**, staged: 0.49.1 → 1.0.1 (Stage 2, 2026-12-30, 101361b — last operator line
+  for Kafka 4.1.x/4.2.0) → 1.4.0 (Stage 3, 2026-12-31, be78c42; multi-version jump allowed).
+  Verified: strimzi app Synced/Healthy rev=1.4.0; operator 2/2 pods 1.4.0 ready 0-restart; Kafka
+  Ready=True 4.3.2/4.3-IV0; no CRD breakage (4 CRDs briefly OutOfSync post-apply — normalization
+  drift, self-resolved, no repeat churn). Only one Kafka cluster exists cluster-wide (blast radius
+  was this one).
+- **1.4.0 CRD breaking change (found during Stage 3)**: the v1 CRDs dropped `spec.kafka.replicas`,
+  `spec.kafka.storage` and `KafkaNodePool.spec.clusterRef` — same apiVersion, different schema, so
+  it breaks silently on the operator bump (strict decoding rejects the old spec). The operator also
+  strips those fields from existing CRs (generation bump → permanent app drift; the app has no
+  `selfHeal`, so it never auto-resynced — same pattern as S2-followup). Fixed cross-repo:
+  `ldtteam/authentication` 6c460e8 — kafka-cluster.yaml renders the 1.4.0 spec (pool owns
+  replicas/storage; pool attaches via the `strimzi.io/cluster` label) → published **v0.5.310**
+  (2026-12-31T16:18:49Z, CI healthy again — 3 min end-to-end); render verified with
+  `kubectl apply --dry-run=server` against the live CRDs ("unchanged"); donator-auth-ha now
+  Synced/Healthy rev=0.5.310.
+- **Escape hatch executed** (user-authorized, 2026-12-31): the 4.2.0→4.3.2 roll was interrupted by
+  the PVC prune (O9) — volumes kept a stale KRaft clusterId
+  (`Invalid cluster.id … Expected xOa3kGT3SbyUBB9wcDkTtQ, but read zN3vFvPhS6SwW8YQZ2df2A` →
+  CrashLoopBackOff). Clean rebuild: snapshot → delete CR+pool+PVCs → re-apply fixed 1.4.0-format
+  CRs → operator rebuilt 3 fresh 4.3.2 brokers in ~2 min. Kafka is ephemeral message brokering;
+  data loss acceptable/app-approved (auth service reconnected; membership-state sync heals missed
+  events by design). Backups: `~/andromeda-backups/strimzi-s6-stage3-pre-20261231-164309/` and
+  `strimzi-s6-stage3-escape-20261231-170055/` (sha256-recorded).
+- **PVC prune mechanism (O9)**: ArgoCD injects `argocd.argoproj.io/instance` into every resource it
+  applies; the Strimzi operator propagates CR labels to PVCs (re-applies on every reconcile) → PVCs
+  join the app's resource tree but are absent from the desired manifest → pruned on every revision
+  sync (happened 2026-12-30T23:50:31Z, mid the v0.5.309 sync window). Documented ArgoCD failure
+  mode ("resources you never put in Git get pruned — label tracking + instance label set by an
+  operator"). Fix: per-PVC annotations `argocd.argoproj.io/sync-options: Prune=false` +
+  `argocd.argoproj.io/compare-options: IgnoreExtraneous` — verified surviving operator reconciles;
+  app Synced/Healthy. **Caveat**: any future broker roll creates un-annotated PVCs → re-annotate
+  right after (one-line `kubectl annotate`). Longer-term option: `automated.prune: false` on the
+  app (LSAT) — needs a user decision. Other labeled PVCs cluster-wide are chart-rendered (in
+  desired manifests → safe).
 
 ### S7 · cert-manager — HIGH DNS01 policy bypass at 1.20.2 `[x]`
 
@@ -406,6 +441,10 @@ if possible.
 ### O2 · prometheus app OutOfSync + Degraded `[ ]` — investigate before/during S8
 ### O3 · ldtteam, donator-auth, donator-auth-ha, parchment-versioning OutOfSync `[ ]`
   Leaf apps from external repos (LSAT etc.) — outside this repo; investigate in those repos.
+  **donator-auth-ha resolved 2026-12-31**: its permanent OutOfSync root-caused to Strimzi 1.4.0
+  CR-field stripping (operator rewrites the CR spec; app has no selfHeal → never auto-resynced)
+  plus PVC label-propagation pruning (see S6/O9). Fixed via chart v0.5.310 + PVC annotations; app
+  Synced/Healthy. Remaining: ldtteam, donator-auth, parchment-versioning (still open, external).
 ### O4 · hermans-code-fileshare health Unknown `[ ]` — investigate
 ### O5 · Thanos ruler configured but no running pod found `[ ]` — check `thanosRuler.enabled`
 ### O6 · CNPG operator restarts (384 in 219d) — API-server lease timeouts `[ ]`
@@ -424,6 +463,13 @@ Gateway Programmed; public plane answers; traefik.io routing fine). Resolved by 
 → v1.7.1). Surfaced by the S3 bump's stricter Gateway-API requirement.
   **DONE 2026-12-30** via M11 (1295fa8): route CRDs now serve v1 → traefik "Cannot list or watch
   *v1.TCPRoute" errors at 0 in the last 3 min (was every ~1–2 s); no traefik restart needed.
+
+### O9 · Strimzi PVCs pruned by ArgoCD revision syncs (label propagation) `[x]` — fixed 2026-12-31
+Operator copies the CR's ArgoCD-injected `instance` label onto PVCs (and re-applies it every
+reconcile) → PVCs join the app tree but aren't in the desired manifest → pruned on every revision
+sync (wiped auth-comms broker storage 2026-12-30T23:50:31Z, interrupting the 4.2.0→4.3.2 roll).
+Fixed with per-PVC `Prune=false` + `IgnoreExtraneous` annotations (details + caveat in S6):
+re-annotate any PVCs created by a future broker roll.
 
 ---
 
